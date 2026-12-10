@@ -1,0 +1,157 @@
+name: healthhub
+
+networks:
+  clinic-net:
+
+volumes:
+  identity-db-data:
+  patient-db-data:
+  scheduling-db-data:
+  appointment-db-data:
+  medical-record-db-data:
+
+x-mongo-health: &mongo-health
+  test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+  interval: 5s
+  timeout: 3s
+  retries: 10
+
+services:
+  # ===== Dữ liệu =====
+  identity-db:
+    image: mongo:7
+    volumes: [identity-db-data:/data/db]
+    networks: [clinic-net]
+    healthcheck: *mongo-health
+
+  patient-db:
+    image: mongo:7
+    volumes: [patient-db-data:/data/db]
+    networks: [clinic-net]
+    healthcheck: *mongo-health
+
+  scheduling-db:
+    image: mongo:7
+    volumes: [scheduling-db-data:/data/db]
+    networks: [clinic-net]
+    healthcheck: *mongo-health
+
+  appointment-db:
+    image: mongo:7
+    volumes: [appointment-db-data:/data/db]
+    networks: [clinic-net]
+    healthcheck: *mongo-health
+
+  medical-record-db:
+    image: mongo:7
+    volumes: [medical-record-db-data:/data/db]
+    networks: [clinic-net]
+    healthcheck: *mongo-health
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    ports: ["15672:15672"]
+    networks: [clinic-net]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ===== Services (build context là GỐC repo để COPY được shared/) =====
+  identity-service:
+    build: { context: ., dockerfile: server/services/identity-service/Dockerfile }
+    environment:
+      PORT: 3001
+      MONGO_URL: mongodb://identity-db:27017/identity
+    depends_on:
+      identity-db: { condition: service_healthy }
+    networks: [clinic-net]
+
+  patient-service:
+    build: { context: ., dockerfile: server/services/patient-service/Dockerfile }
+    environment:
+      PORT: 3002
+      MONGO_URL: mongodb://patient-db:27017/patient
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+    depends_on:
+      patient-db: { condition: service_healthy }
+    networks: [clinic-net]
+
+  scheduling-service:
+    build: { context: ., dockerfile: server/services/scheduling-service/Dockerfile }
+    environment:
+      PORT: 3003
+      MONGO_URL: mongodb://scheduling-db:27017/scheduling
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    depends_on:
+      scheduling-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [clinic-net]
+
+  appointment-service:
+    build: { context: ., dockerfile: server/services/appointment-service/Dockerfile }
+    image: healthhub/appointment-service
+    environment:
+      PORT: 3004
+      ROLE: api
+      MONGO_URL: mongodb://appointment-db:27017/appointment
+      PATIENT_SERVICE_URL: http://patient-service:3002
+      SCHEDULING_SERVICE_URL: http://scheduling-service:3003
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      HTTP_TIMEOUT_MS: 2000
+      HTTP_RETRIES: 1
+    depends_on:
+      appointment-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [clinic-net]
+
+  # cùng image với appointment-service, chỉ đổi entrypoint
+  appointment-worker:
+    image: healthhub/appointment-service
+    command: ["node", "services/appointment-service/worker.js"]
+    environment:
+      ROLE: worker
+      MONGO_URL: mongodb://appointment-db:27017/appointment
+      SCHEDULING_SERVICE_URL: http://scheduling-service:3003
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    depends_on:
+      appointment-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [clinic-net]
+
+  medical-record-service:
+    build: { context: ., dockerfile: server/services/medical-record-service/Dockerfile }
+    environment:
+      PORT: 3005
+      MONGO_URL: mongodb://medical-record-db:27017/medical-record
+      APPOINTMENT_SERVICE_URL: http://appointment-service:3004
+    depends_on:
+      medical-record-db: { condition: service_healthy }
+    networks: [clinic-net]
+
+  # ===== Gateway + web =====
+  api-gateway:
+    build: { context: ., dockerfile: server/gateway/Dockerfile }
+    ports: ["8000:8000"]
+    environment:
+      PORT: 8000
+      IDENTITY_SERVICE_URL: http://identity-service:3001
+      PATIENT_SERVICE_URL: http://patient-service:3002
+      SCHEDULING_SERVICE_URL: http://scheduling-service:3003
+      APPOINTMENT_SERVICE_URL: http://appointment-service:3004
+      MEDICAL_RECORD_SERVICE_URL: http://medical-record-service:3005
+      GATEWAY_TIMEOUT_MS: 10000
+    depends_on:
+      identity-service: { condition: service_healthy }
+      patient-service: { condition: service_healthy }
+      scheduling-service: { condition: service_healthy }
+      appointment-service: { condition: service_healthy }
+      medical-record-service: { condition: service_healthy }
+    networks: [clinic-net]
+
+  web:
+    build: { context: ./client, dockerfile: Dockerfile }
+    ports: ["3000:80"]
+    depends_on: [api-gateway]
+    networks: [clinic-net]

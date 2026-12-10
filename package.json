@@ -1,0 +1,15 @@
+{
+  "name": "healthhub",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Hệ thống đặt lịch khám và quản lý hồ sơ y tế — kiến trúc microservices",
+  "scripts": {
+    "seed": "npm run seed --prefix server",
+    "test:postman": "npm run test:postman --prefix server",
+    "lint:openapi": "npm run lint:openapi --prefix server",
+    "test:perf": "npm run test:perf --prefix server",
+    "client:install": "npm ci --prefix client",
+    "client:dev": "npm run dev --prefix client",
+    "client:build": "npm run build --prefix client"
+  }
+}

@@ -15,7 +15,7 @@ Phòng khám cho phép bệnh nhân đặt lịch theo khung giờ của bác s�
 | Appointment Service (+ worker) | 3004 | `appointments`, `notifications`, `processed_events` | Vòng đời lịch hẹn, saga đặt/hủy lịch |
 | Medical Record Service | 3005 | `records`, `addenda`, `access_logs` | Hồ sơ khám, chốt, đính chính |
 | RabbitMQ | 5672 / 15672 | hàng đợi | Sự kiện bác sĩ nghỉ đột xuất |
-| Web | 3000 | không có | Giao diện HTML/JS tối giản |
+| Web | 3000 | không có | Giao diện React + Vite, gọi qua Gateway |
 
 ## Danh sách tài liệu
 
@@ -42,9 +42,4 @@ Phòng khám cho phép bệnh nhân đặt lịch theo khung giờ của bác s�
 
 Điểm cộng: RabbitMQ + consumer idempotent + DLQ (+0,5), JWT tại Gateway (+0,25), Circuit breaker (+0,25), CI hoặc log tập trung (+0,25, chưa làm).
 
-## Nhắc việc ngoài code
 
-- Khai báo việc dùng công cụ AI (nếu có) trong báo cáo, theo mục 6 của đề.
-- Xuất báo cáo sang PDF (≥ 30 trang), slide tối đa 10 slide, mã nguồn trên Git.
-- Hệ thống phải chạy được trên máy của nhóm khi bảo vệ, demo trực tiếp là bắt buộc.
-- Mọi thành viên phải giải thích được phần mình phụ trách và các phần mã khác của nhóm.

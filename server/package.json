@@ -1,0 +1,21 @@
+{
+  "name": "healthhub-server",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "shared",
+    "gateway",
+    "services/*"
+  ],
+  "scripts": {
+    "seed": "node tools/seed.js",
+    "test:postman": "newman run postman/collection.json -e postman/environment.json --delay-request 100",
+    "lint:openapi": "redocly lint services/*/openapi.yaml",
+    "test:perf": "node tests/perf/baseline.js"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^1.34.0",
+    "autocannon": "^7.15.0",
+    "newman": "^6.2.1"
+  }
+}

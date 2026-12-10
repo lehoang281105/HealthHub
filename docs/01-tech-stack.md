@@ -16,14 +16,15 @@
 | Kiểm thử API | Postman, Newman | Collection chạy tự động |
 | Đo tải | `autocannon` | Đo nền và tải trong thử nghiệm lỗi |
 | Kiểm tra OpenAPI | Redocly CLI (`redocly lint`) | Kiểm tra tệp OpenAPI không lỗi |
-| Giao diện | HTML + JavaScript thuần | Trình diễn các luồng chính, gọi qua Gateway |
+| Giao diện | React 18 + Vite, `react-router-dom` | Trình diễn các luồng chính, gọi qua Gateway; bản build là tĩnh, nginx phát |
 
-Gói `npm` theo từng phần:
+Gói `npm` theo từng phần (tất cả nằm dưới `server/`, client cài riêng):
 
-- **shared/**: `express`, `mongodb`, `amqplib`, `opossum`, `pino`, `swagger-ui-express`, `yaml` (đọc `openapi.yaml`)
-- **gateway/**: `express`, `http-proxy-middleware`, `jsonwebtoken`, `helmet`, `cors`, `express-rate-limit`
-- **identity-service/**: thêm `jsonwebtoken`, `bcryptjs`
-- **Gốc dự án (devDependencies)**: `newman`, `autocannon`, `@redocly/cli`
+- **server/shared/**: `express`, `mongodb`, `amqplib`, `opossum`, `pino`, `swagger-ui-express`, `yaml` (đọc `openapi.yaml`)
+- **server/gateway/**: `express`, `http-proxy-middleware`, `jsonwebtoken`, `helmet`, `cors`, `express-rate-limit`
+- **server/services/identity-service/**: thêm `jsonwebtoken`, `bcryptjs`
+- **server/ (workspaces, devDependencies)**: `newman`, `autocannon`, `@redocly/cli`
+- **client/**: `react`, `react-dom`, `react-router-dom`, `vite` — cài độc lập, không nằm trong workspaces của server
 
 ## 2. Kỹ thuật và pattern cần hiện thực
 
