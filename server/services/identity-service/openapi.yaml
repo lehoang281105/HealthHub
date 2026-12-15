@@ -58,6 +58,82 @@ paths:
                     items:
                       $ref: '#/components/schemas/JwkKey'
 
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Đăng ký tài khoản bệnh nhân mới (Saga điều phối sang Patient Service, có bù trừ và đối soát PENDING_PROFILE)
+      operationId: postAuthRegister
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName, phone]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                fullName:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                phone:
+                  type: string
+                  pattern: '^0\d{9}$'
+                address:
+                  type: string
+                dateOfBirth:
+                  type: string
+                  format: date
+                gender:
+                  type: string
+                  enum: [MALE, FEMALE, OTHER]
+      responses:
+        '201':
+          description: Tạo tài khoản và hồ sơ bệnh nhân thành công
+          headers:
+            Location:
+              schema:
+                type: string
+              description: Đường dẫn tới hồ sơ bệnh nhân vừa tạo (/patients/{id})
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '202':
+          description: Đã tạo tài khoản ở trạng thái PENDING_PROFILE, đang chờ đối soát tạo hồ sơ bệnh nhân
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account]
+                properties:
+                  account:
+                    $ref: '#/components/schemas/AccountView'
+        '400':
+          description: Thiếu trường bắt buộc hoặc dữ liệu sai định dạng (INVALID_EMAIL, INVALID_PHONE, INVALID_NAME, INVALID_DATE, INVALID_GENDER)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Trùng email (EMAIL_EXISTS) hoặc trùng số điện thoại ở Patient Service (PHONE_EXISTS — tài khoản đã được xóa bù trừ)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Mật khẩu không đủ mạnh (WEAK_PASSWORD)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /auth/login:
     post:
       tags: [Auth]
