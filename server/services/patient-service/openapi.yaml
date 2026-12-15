@@ -1,0 +1,522 @@
+openapi: 3.0.3
+info:
+  title: HealthHub Patient Service API
+  version: 0.1.0
+  description: Dịch vụ quản lý thông tin hành chính và trạng thái hoạt động của bệnh nhân.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8000/api
+    description: API Gateway
+  - url: http://localhost:3002
+    description: Patient Service (trực tiếp nội bộ)
+tags:
+  - name: Patients
+    description: Hồ sơ hành chính bệnh nhân (tra cứu, tạo mới, cập nhật, khóa/mở)
+  - name: Internal
+    description: Endpoint nội bộ phục vụ Identity Service và Appointment Service
+paths:
+  /health:
+    get:
+      tags: [Internal]
+      summary: Kiểm tra trạng thái hoạt động của Patient Service
+      operationId: getPatientHealth
+      security: []
+      responses:
+        '200':
+          description: Service và MongoDB hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Mất kết nối cơ sở dữ liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /patients/me:
+    get:
+      tags: [Patients]
+      summary: Bệnh nhân xem hồ sơ hành chính của chính mình
+      operationId: getMyPatientProfile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Thông tin hồ sơ bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không phải vai trò PATIENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy hồ sơ bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /patients:
+    get:
+      tags: [Patients]
+      summary: Lễ tân hoặc ADMIN tìm kiếm bệnh nhân theo tên hoặc số điện thoại (tối đa 50)
+      operationId: listPatients
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Từ khóa tìm theo họ tên hoặc số điện thoại
+      responses:
+        '200':
+          description: Danh sách hồ sơ bệnh nhân khớp điều kiện
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PatientView'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không có quyền tra cứu danh sách bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    post:
+      tags: [Patients]
+      summary: Lễ tân tạo hồ sơ cho bệnh nhân chưa có tài khoản
+      operationId: postPatients
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePatientInput'
+      responses:
+        '201':
+          description: Đã tạo hồ sơ bệnh nhân mới
+          headers:
+            Location:
+              schema:
+                type: string
+              description: Đường dẫn tới hồ sơ vừa tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '400':
+          description: Thiếu trường bắt buộc hoặc dữ liệu sai định dạng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Chỉ RECEPTIONIST được phép tạo hồ sơ trực tiếp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Trùng số điện thoại (PHONE_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /patients/{id}:
+    get:
+      tags: [Patients]
+      summary: Xem chi tiết hồ sơ bệnh nhân
+      operationId: getPatientById
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Định danh bệnh nhân (24 ký tự hex)
+      responses:
+        '200':
+          description: Chi tiết hồ sơ bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không phải chủ sở hữu hồ sơ (NOT_OWNER)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    patch:
+      tags: [Patients]
+      summary: Cập nhật thông tin hành chính của bệnh nhân
+      operationId: patchPatientById
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePatientInput'
+      responses:
+        '200':
+          description: Đã cập nhật hồ sơ bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '400':
+          description: Dữ liệu cập nhật không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không có quyền sửa hồ sơ này (NOT_OWNER)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Trùng số điện thoại với bệnh nhân khác (PHONE_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /patients/{id}/status:
+    patch:
+      tags: [Patients]
+      summary: ADMIN khóa hoặc mở khóa hồ sơ bệnh nhân
+      operationId: patchPatientStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, LOCKED]
+      responses:
+        '200':
+          description: Đã chuyển trạng thái bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '400':
+          description: Thiếu trường status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Chỉ ADMIN được phép khóa/mở bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy bệnh nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Chuyển trạng thái không hợp lệ (INVALID_STATUS_TRANSITION)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Giá trị trạng thái không thuộc tập cho phép (INVALID_STATUS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/patients:
+    post:
+      tags: [Internal]
+      summary: Tạo hồ sơ bệnh nhân từ luồng đăng ký tài khoản (idempotent theo accountId)
+      operationId: postInternalPatients
+      security: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Mã accountId dùng để chống tạo trùng khi gọi lại
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CreatePatientInput'
+                - type: object
+                  required: [accountId]
+                  properties:
+                    accountId:
+                      type: string
+      responses:
+        '200':
+          description: Hồ sơ đã tồn tại từ lần gọi trước (idempotent replay)
+          headers:
+            idempotent-replay:
+              schema:
+                type: string
+                example: 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '201':
+          description: Đã tạo hồ sơ bệnh nhân mới cho tài khoản
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientView'
+        '400':
+          description: Thiếu accountId hoặc dữ liệu sai định dạng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Số điện thoại đã thuộc về hồ sơ khác (PHONE_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/patients/{id}:
+    get:
+      tags: [Internal]
+      summary: Tra cứu nhanh trạng thái bệnh nhân cho Appointment Service (kiểm tra BR01)
+      operationId: getInternalPatientById
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Thông tin rút gọn phục vụ xác minh đặt lịch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalPatientSummary'
+        '404':
+          description: Không tìm thấy bệnh nhân (PATIENT_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status, db]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        db:
+          type: string
+          enum: [UP, DOWN]
+    CreatePatientInput:
+      type: object
+      required: [fullName, phone]
+      properties:
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          type: string
+          pattern: '^0\d{9}$'
+        address:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+          example: '1998-05-20'
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER]
+    UpdatePatientInput:
+      type: object
+      properties:
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          type: string
+          pattern: '^0\d{9}$'
+        address:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER]
+    PatientView:
+      type: object
+      required: [id, fullName, phone, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          example: 675a1b2c3d4e5f6789012346
+        accountId:
+          type: string
+        fullName:
+          type: string
+        phone:
+          type: string
+        address:
+          type: string
+        dateOfBirth:
+          type: string
+          format: date
+        gender:
+          type: string
+          enum: [MALE, FEMALE, OTHER]
+        status:
+          type: string
+          enum: [ACTIVE, LOCKED, INACTIVE]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    InternalPatientSummary:
+      type: object
+      required: [id, status, fullName, phone]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, LOCKED, INACTIVE]
+        fullName:
+          type: string
+        phone:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: PHONE_EXISTS
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            correlationId:
+              type: string
