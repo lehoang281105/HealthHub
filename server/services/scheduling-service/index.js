@@ -3,7 +3,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const { createDb, ObjectId } = require('../../shared/db');
+const { createDb, ObjectId, idFilter } = require('../../shared/db');
 const { createApp, E, h, requireAuth, requireRole } = require('../../shared/app');
 const { cleanView, todayVN, isValidDateString } = require('../../shared/errors');
 const { startOutbox } = require('./outbox');
@@ -158,7 +158,7 @@ function createSchedulingApp({ db }) {
     const specialtyId = req.body?.specialtyId;
     if (!specialtyId) throw E.validation('specialtyId', 'Chuyên khoa (specialtyId) là bắt buộc');
     assertValidId(specialtyId);
-    const specialty = await specialties.findOne({ _id: specialtyId });
+    const specialty = await specialties.findOne(idFilter(specialtyId));
     if (!specialty) throw E.notFound('SPECIALTY_NOT_FOUND', 'Không tìm thấy chuyên khoa');
     const { insertedId } = await doctors.insertOne({ name, specialtyId });
     res.status(201).json(toDoctorView(await doctors.findOne({ _id: insertedId })));
@@ -167,7 +167,7 @@ function createSchedulingApp({ db }) {
   // ===== Lịch làm việc → sinh khung giờ =====
   app.post('/doctors/:id/schedules', requireRole('RECEPTIONIST', 'ADMIN'), h(async (req, res) => {
     assertValidId(req.params.id);
-    const doctor = await doctors.findOne({ _id: req.params.id });
+    const doctor = await doctors.findOne(idFilter(req.params.id));
     if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
 
     const payload = parseSchedulePayload(req.body);
@@ -214,7 +214,7 @@ function createSchedulingApp({ db }) {
     if (req.user.role === 'DOCTOR' && req.user.subjectId !== req.params.id) {
       throw E.forbidden('NOT_OWNER', 'Bác sĩ chỉ được khai báo lịch nghỉ của chính mình');
     }
-    const doctor = await doctors.findOne({ _id: req.params.id });
+    const doctor = await doctors.findOne(idFilter(req.params.id));
     if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
 
     const { from, to, reason } = parseLeaveBody(req.body);
@@ -253,7 +253,7 @@ function createSchedulingApp({ db }) {
   // ===== Khung giờ trống theo ngày =====
   app.get('/doctors/:id/slots', requireAuth, h(async (req, res) => {
     assertValidId(req.params.id);
-    const doctor = await doctors.findOne({ _id: req.params.id });
+    const doctor = await doctors.findOne(idFilter(req.params.id));
     if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
 
     const { date } = req.query;
@@ -284,7 +284,7 @@ function createSchedulingApp({ db }) {
     // Yêu cầu tới sau hạn chót (bị kẹt trên đường) không được giữ giờ nữa,
     // trừ khi chính lịch này đã giữ được giờ từ trước (gửi lại → idempotent).
     if (deadline !== null && Date.now() > deadline) {
-      const existing = await slots.findOne({ _id: req.params.id, appointmentId });
+      const existing = await slots.findOne({ ...idFilter(req.params.id), appointmentId });
       if (!existing) throw E.conflict('HOLD_EXPIRED', 'Yêu cầu giữ giờ đã quá hạn');
     }
 
@@ -292,25 +292,25 @@ function createSchedulingApp({ db }) {
     if (HOLD_MODE === 'atomic') {
       // Cập nhật nguyên tử có điều kiện: hai yêu cầu đồng thời không thể cùng thắng.
       held = await slots.findOneAndUpdate(
-        { _id: req.params.id, status: 'AVAILABLE', startAt: { $gt: now } },
+        { ...idFilter(req.params.id), status: 'AVAILABLE', startAt: { $gt: now } },
         { $set: { status: 'HELD', appointmentId, heldAt: new Date() } },
         { returnDocument: 'after' }
       );
     } else {
       // Chế độ "trước" cho TN3: đọc rồi ghi (có khe hở giữa đọc và ghi).
-      const current = await slots.findOne({ _id: req.params.id });
+      const current = await slots.findOne(idFilter(req.params.id));
       if (current && current.status === 'AVAILABLE' && current.startAt > now) {
         await slots.updateOne(
-          { _id: req.params.id },
+          idFilter(req.params.id),
           { $set: { status: 'HELD', appointmentId, heldAt: new Date() } }
         );
-        held = await slots.findOne({ _id: req.params.id });
+        held = await slots.findOne(idFilter(req.params.id));
       }
     }
 
     if (held) return res.json(toHeldSlotView(held));
 
-    const cur = await slots.findOne({ _id: req.params.id });
+    const cur = await slots.findOne(idFilter(req.params.id));
     if (!cur) throw E.notFound('SLOT_NOT_FOUND', 'Không tìm thấy khung giờ');
     if (cur.status === 'HELD' && cur.appointmentId === appointmentId) {
       return res.json(toHeldSlotView(cur)); // gửi lại → 200
@@ -327,14 +327,14 @@ function createSchedulingApp({ db }) {
 
     // Trả giờ nguyên tử: chỉ trả khi chính lịch này đang giữ khung giờ.
     const released = await slots.findOneAndUpdate(
-      { _id: req.params.id, status: 'HELD', appointmentId },
+      { ...idFilter(req.params.id), status: 'HELD', appointmentId },
       { $set: { status: 'AVAILABLE' }, $unset: { appointmentId: '', heldAt: '' } },
       { returnDocument: 'after' }
     );
     if (released) return res.json(toSlotView(released));
 
     // Idempotent: trả lần hai (slot đã AVAILABLE, không còn chủ) vẫn 200.
-    const cur = await slots.findOne({ _id: req.params.id });
+    const cur = await slots.findOne(idFilter(req.params.id));
     if (!cur) throw E.notFound('SLOT_NOT_FOUND', 'Không tìm thấy khung giờ');
     if (cur.status === 'AVAILABLE') return res.json(toSlotView(cur));
     if (cur.status === 'HELD' && cur.appointmentId !== appointmentId) {
