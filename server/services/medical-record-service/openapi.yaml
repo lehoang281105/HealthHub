@@ -1,0 +1,158 @@
+openapi: 3.0.3
+info:
+  title: HealthHub Medical Record Service API
+  version: 0.1.0
+  description: >-
+    Dịch vụ hồ sơ khám bệnh. Giai đoạn 1 (BASE) chỉ cung cấp khung đọc hồ sơ;
+    các luồng tạo/sửa/chốt/đính chính sẽ được bổ sung ở giai đoạn sau.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8000/api
+    description: API Gateway
+  - url: http://localhost:3005
+    description: Medical Record Service (trực tiếp nội bộ)
+tags:
+  - name: Records
+    description: Hồ sơ khám bệnh
+  - name: Internal
+    description: Endpoint nội bộ
+paths:
+  /health:
+    get:
+      tags: [Internal]
+      summary: Kiểm tra trạng thái hoạt động của Medical Record Service
+      operationId: getMedicalRecordHealth
+      security: []
+      responses:
+        '200':
+          description: Service và MongoDB hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Mất kết nối cơ sở dữ liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /records:
+    get:
+      tags: [Records]
+      summary: Danh sách hồ sơ khám (khung giai đoạn 1 trả mảng rỗng)
+      operationId: getRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: patientId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Danh sách hồ sơ khám
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RecordView'
+
+  /records/{id}:
+    get:
+      tags: [Records]
+      summary: Chi tiết hồ sơ khám
+      operationId: getRecordById
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Chi tiết hồ sơ khám
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordView'
+        '404':
+          description: Không tìm thấy hồ sơ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status, db]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        db:
+          type: string
+          enum: [UP, DOWN]
+    RecordView:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        appointmentId:
+          type: string
+        patientId:
+          type: string
+        doctorId:
+          type: string
+        status:
+          type: string
+          enum: [DRAFT, FINALIZED]
+        symptoms:
+          type: string
+        diagnosis:
+          type: string
+        prescriptions:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              dosage:
+                type: string
+              instructions:
+                type: string
+        finalizedAt:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: RECORD_NOT_FOUND
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            correlationId:
+              type: string

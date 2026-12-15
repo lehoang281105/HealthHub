@@ -1,0 +1,191 @@
+'use strict';
+
+const path = require('node:path');
+
+const { createDb } = require('../../shared/db');
+const { createApp, E, h, requireAuth, requireRole } = require('../../shared/app');
+const { cleanView, todayVN, isValidDateString } = require('../../shared/errors');
+
+const SLOT_MINUTES = Number(process.env.SLOT_MINUTES) || 30;
+
+function assertValidId(id) {
+  if (!/^[0-9a-fA-F]{24}$/.test(String(id))) {
+    throw E.badRequest('INVALID_ID', 'ID không hợp lệ');
+  }
+}
+
+function validateName(raw) {
+  const name = String(raw ?? '').trim();
+  if (name.length < 1 || name.length > 100) {
+    throw E.badRequest('INVALID_NAME', 'Tên phải dài từ 1 đến 100 ký tự');
+  }
+  return name;
+}
+
+function toSpecialtyView(doc) {
+  return cleanView({ id: String(doc._id), name: doc.name });
+}
+
+function toDoctorView(doc) {
+  return cleanView({ id: String(doc._id), name: doc.name, specialtyId: String(doc.specialtyId) });
+}
+
+function parseSchedulePayload(body) {
+  const { date, startTime, endTime } = body || {};
+  if (!date || !startTime || !endTime) {
+    throw E.validation('date/startTime/endTime', 'Bắt buộc có date, startTime, endTime');
+  }
+  if (!isValidDateString(date)) throw E.badRequest('INVALID_DATE', 'Ngày không hợp lệ (YYYY-MM-DD)');
+  if (date < todayVN()) throw E.badRequest('INVALID_DATE', 'Ngày không được là ngày trong quá khứ');
+  if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+    throw E.badRequest('INVALID_TIME', 'Giờ phải có định dạng HH:MM');
+  }
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  if (endMin <= startMin) throw E.unprocessable('INVALID_TIME_RANGE', 'endTime phải sau startTime');
+  if ((endMin - startMin) % SLOT_MINUTES !== 0) {
+    throw E.unprocessable('INVALID_TIME_RANGE', `Khoảng thời gian phải chia hết cho ${SLOT_MINUTES} phút`);
+  }
+  return { date, startTime, endTime, startMin, endMin };
+}
+
+function createSchedulingApp({ db }) {
+  const app = createApp('scheduling-service', { db, openapiPath: path.join(__dirname, 'openapi.yaml') });
+
+  const specialties = db.collection('specialties');
+  const doctors = db.collection('doctors');
+  const schedules = db.collection('work_schedules');
+  const slots = db.collection('slots');
+
+  // ===== Chuyên khoa =====
+  app.get('/specialties', requireAuth, h(async (_req, res) => {
+    const docs = await specialties.find().sort({ name: 1 }).toArray();
+    res.json(docs.map(toSpecialtyView));
+  }));
+
+  app.post('/specialties', requireRole('ADMIN'), h(async (req, res) => {
+    const name = validateName(req.body?.name);
+    let doc;
+    try {
+      doc = await specialties.insertOne({ name });
+    } catch (err) {
+      if (err.code === 11000) throw E.conflict('SPECIALTY_EXISTS', 'Chuyên khoa đã tồn tại');
+      throw err;
+    }
+    res.status(201).json(toSpecialtyView(await specialties.findOne({ _id: doc.insertedId })));
+  }));
+
+  // ===== Bác sĩ =====
+  app.get('/doctors', requireAuth, h(async (req, res) => {
+    const filter = {};
+    if (req.query.specialtyId) {
+      assertValidId(req.query.specialtyId);
+      filter.specialtyId = req.query.specialtyId;
+    }
+    const docs = await doctors.find(filter).sort({ name: 1 }).toArray();
+    res.json(docs.map(toDoctorView));
+  }));
+
+  app.post('/doctors', requireRole('ADMIN'), h(async (req, res) => {
+    const name = validateName(req.body?.name);
+    const specialtyId = req.body?.specialtyId;
+    if (!specialtyId) throw E.validation('specialtyId', 'Chuyên khoa (specialtyId) là bắt buộc');
+    assertValidId(specialtyId);
+    const specialty = await specialties.findOne({ _id: specialtyId });
+    if (!specialty) throw E.notFound('SPECIALTY_NOT_FOUND', 'Không tìm thấy chuyên khoa');
+    const { insertedId } = await doctors.insertOne({ name, specialtyId });
+    res.status(201).json(toDoctorView(await doctors.findOne({ _id: insertedId })));
+  }));
+
+  // ===== Lịch làm việc → sinh khung giờ =====
+  app.post('/doctors/:id/schedules', requireRole('RECEPTIONIST', 'ADMIN'), h(async (req, res) => {
+    assertValidId(req.params.id);
+    const doctor = await doctors.findOne({ _id: req.params.id });
+    if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
+
+    const payload = parseSchedulePayload(req.body);
+    const { date, startTime, endTime, startMin, endMin } = payload;
+
+    // Kiểm tra trùng lịch (chồng lấn) — cùng bác sĩ, cùng ngày
+    const overlap = await schedules.findOne({
+      doctorId: req.params.id,
+      date,
+      startTime: { $lt: endTime },
+      endTime: { $gt: startTime },
+    });
+    if (overlap) throw E.conflict('SCHEDULE_OVERLAP', 'Lịch làm việc chồng lấn với lịch đã có');
+
+    const { insertedId } = await schedules.insertOne({ doctorId: req.params.id, date, startTime, endTime });
+
+    // Sinh khung giờ
+    const docs = [];
+    for (let m = startMin; m < endMin; m += SLOT_MINUTES) {
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      const startAt = new Date(`${date}T${hh}:${mm}:00+07:00`);
+      const endAt = new Date(startAt.getTime() + SLOT_MINUTES * 60 * 1000);
+      docs.push({ doctorId: req.params.id, startAt, endAt, status: 'AVAILABLE' });
+    }
+    let insertedSlots = 0;
+    try {
+      const r = await slots.insertMany(docs, { ordered: false });
+      insertedSlots = r.insertedCount;
+    } catch (err) {
+      // 11000 = trùng khung giờ (unique doctorId+startAt) → bỏ qua, vẫn trả lịch
+      if (err.code !== 11000) throw err;
+    }
+
+    res.status(201).json({
+      schedule: cleanView({ id: String(insertedId), doctorId: req.params.id, date, startTime, endTime }),
+      slotsCreated: insertedSlots,
+    });
+  }));
+
+  // ===== Khung giờ trống theo ngày =====
+  app.get('/doctors/:id/slots', requireAuth, h(async (req, res) => {
+    assertValidId(req.params.id);
+    const doctor = await doctors.findOne({ _id: req.params.id });
+    if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
+
+    const { date } = req.query;
+    if (!isValidDateString(date)) throw E.badRequest('INVALID_DATE', 'Thiếu hoặc sai tham số date (YYYY-MM-DD)');
+
+    const start = Date.parse(`${date}T00:00:00+07:00`);
+    const docs = await slots.find({
+      doctorId: req.params.id,
+      status: 'AVAILABLE',
+      startAt: { $gte: new Date(start), $lt: new Date(start + 86400000), $gt: new Date() },
+    }).sort({ startAt: 1 }).toArray();
+
+    res.json(docs.map(doc => cleanView({
+      id: String(doc._id),
+      doctorId: doc.doctorId,
+      startAt: doc.startAt,
+      endAt: doc.endAt,
+      status: doc.status,
+    })));
+  }));
+
+  return app;
+}
+
+async function main() {
+  const db = createDb();
+  await db.connect();
+
+  await db.collection('specialties').createIndex({ name: 1 }, { unique: true });
+  await db.collection('doctors').createIndex({ specialtyId: 1 });
+  await db.collection('work_schedules').createIndex({ doctorId: 1, date: 1, startTime: 1 });
+  await db.collection('slots').createIndex({ doctorId: 1, startAt: 1 }, { unique: true });
+  await db.collection('slots').createIndex({ status: 1, startAt: 1 });
+  await db.collection('slots').createIndex({ appointmentId: 1 });
+
+  const server = createSchedulingApp({ db }).listen(process.env.PORT || 3003);
+  const stop = () => server.close(() => db.close());
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+}
+
+if (require.main === module) main().catch(err => { console.error(err.message); process.exit(1); });

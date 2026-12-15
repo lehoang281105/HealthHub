@@ -1,0 +1,327 @@
+openapi: 3.0.3
+info:
+  title: HealthHub Scheduling Service API
+  version: 0.1.0
+  description: Dịch vụ quản lý chuyên khoa, bác sĩ, lịch làm việc và khung giờ.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8000/api
+    description: API Gateway
+  - url: http://localhost:3003
+    description: Scheduling Service (trực tiếp nội bộ)
+tags:
+  - name: Specialties
+    description: Chuyên khoa
+  - name: Doctors
+    description: Bác sĩ và lịch làm việc
+  - name: Slots
+    description: Khung giờ
+  - name: Internal
+    description: Endpoint nội bộ (được bảo vệ chỉ cho phép qua Gateway nội bộ)
+paths:
+  /health:
+    get:
+      tags: [Internal]
+      summary: Kiểm tra trạng thái hoạt động của Scheduling Service
+      operationId: getSchedulingHealth
+      security: []
+      responses:
+        '200':
+          description: Service và MongoDB hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Mất kết nối cơ sở dữ liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /specialties:
+    get:
+      tags: [Specialties]
+      summary: Danh sách chuyên khoa
+      operationId: getSpecialties
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Danh sách chuyên khoa
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SpecialtyView'
+    post:
+      tags: [Specialties]
+      summary: Thêm chuyên khoa mới
+      operationId: postSpecialties
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        '201':
+          description: Đã tạo chuyên khoa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyView'
+        '409':
+          description: Chuyên khoa đã tồn tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /doctors:
+    get:
+      tags: [Doctors]
+      summary: Danh sách bác sĩ theo chuyên khoa
+      operationId: getDoctors
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: specialtyId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Danh sách bác sĩ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DoctorView'
+    post:
+      tags: [Doctors]
+      summary: Thêm bác sĩ mới
+      operationId: postDoctors
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, specialtyId]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                specialtyId:
+                  type: string
+      responses:
+        '201':
+          description: Đã tạo bác sĩ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoctorView'
+        '404':
+          description: Không tìm thấy chuyên khoa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /doctors/{id}/schedules:
+    post:
+      tags: [Doctors]
+      summary: Tạo lịch làm việc và sinh khung giờ
+      operationId: postDoctorSchedule
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, startTime, endTime]
+              properties:
+                date:
+                  type: string
+                  format: date
+                startTime:
+                  type: string
+                  example: '08:00'
+                endTime:
+                  type: string
+                  example: '12:00'
+      responses:
+        '201':
+          description: Đã tạo lịch và sinh khung giờ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schedule:
+                    $ref: '#/components/schemas/ScheduleView'
+                  slotsCreated:
+                    type: integer
+        '404':
+          description: Không tìm thấy bác sĩ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Lịch làm việc chồng lấn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Khung thời gian không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /doctors/{id}/slots:
+    get:
+      tags: [Slots]
+      summary: Khung giờ trống của bác sĩ trong một ngày
+      operationId: getDoctorSlots
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Danh sách khung giờ trống
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SlotView'
+        '404':
+          description: Không tìm thấy bác sĩ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status, db]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        db:
+          type: string
+          enum: [UP, DOWN]
+    SpecialtyView:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    DoctorView:
+      type: object
+      required: [id, name, specialtyId]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        specialtyId:
+          type: string
+    ScheduleView:
+      type: object
+      required: [id, doctorId, date, startTime, endTime]
+      properties:
+        id:
+          type: string
+        doctorId:
+          type: string
+        date:
+          type: string
+          format: date
+        startTime:
+          type: string
+        endTime:
+          type: string
+    SlotView:
+      type: object
+      required: [id, doctorId, startAt, endAt, status]
+      properties:
+        id:
+          type: string
+        doctorId:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [AVAILABLE]
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: SCHEDULE_OVERLAP
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            correlationId:
+              type: string
