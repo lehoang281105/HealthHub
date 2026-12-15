@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: HealthHub Medical Record Service API
-  version: 0.1.0
+  version: 0.2.0
   description: >-
-    Dịch vụ hồ sơ khám bệnh. Giai đoạn 1 (BASE) chỉ cung cấp khung đọc hồ sơ;
-    các luồng tạo/sửa/chốt/đính chính sẽ được bổ sung ở giai đoạn sau.
+    Dịch vụ hồ sơ khám bệnh: tạo hồ sơ (BR07), sửa bản nháp, chốt hồ sơ (BR08),
+    bản đính chính và nhật ký truy cập. Mọi thao tác đều ghi access_logs kèm correlationId.
   license:
     name: MIT
 servers:
@@ -39,9 +39,86 @@ paths:
                 $ref: '#/components/schemas/HealthStatus'
 
   /records:
+    post:
+      tags: [Records]
+      summary: Lập hồ sơ khám (DOCTOR phụ trách)
+      description: >-
+        BR07: chỉ khi lịch IN_PROGRESS hoặc COMPLETED. Gọi Appointment với timeout 1 s, retry 1;
+        Appointment không phản hồi thì trả 503 và không tạo hồ sơ. Mỗi lịch chỉ có một hồ sơ.
+      operationId: postRecord
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId]
+              properties:
+                appointmentId:
+                  type: string
+                symptoms:
+                  type: string
+                diagnosis:
+                  type: string
+                prescriptions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Prescription'
+      responses:
+        '201':
+          description: Đã tạo hồ sơ (bản nháp)
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordView'
+        '400':
+          description: VALIDATION_ERROR hoặc INVALID_ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: NOT_ASSIGNED_DOCTOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: APPOINTMENT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: RECORD_EXISTS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: APPOINTMENT_NOT_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Appointment không phản hồi, hồ sơ không được tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     get:
       tags: [Records]
-      summary: Danh sách hồ sơ khám (khung giai đoạn 1 trả mảng rỗng)
+      summary: Danh sách hồ sơ của một bệnh nhân
+      description: >-
+        DOCTOR truyền patientId để xem hồ sơ của bệnh nhân đó. PATIENT chỉ thấy hồ sơ đã chốt
+        của chính mình (patientId khác bản thân thì 403 NOT_OWNER).
       operationId: getRecords
       security:
         - bearerAuth: []
@@ -60,27 +137,225 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RecordView'
+        '400':
+          description: Thiếu patientId (khi là DOCTOR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: NOT_OWNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /records/{id}:
     get:
       tags: [Records]
-      summary: Chi tiết hồ sơ khám
+      summary: Chi tiết hồ sơ kèm bản đính chính
       operationId: getRecordById
       security:
         - bearerAuth: []
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
+        - $ref: '#/components/parameters/RecordId'
       responses:
         '200':
           description: Chi tiết hồ sơ khám
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/RecordDetailView'
+        '403':
+          description: NOT_OWNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy hồ sơ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      tags: [Records]
+      summary: Sửa bản nháp (bác sĩ phụ trách)
+      description: Cập nhật có điều kiện status DRAFT; hồ sơ đã chốt trả 409 RECORD_FINALIZED.
+      operationId: patchRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                symptoms:
+                  type: string
+                diagnosis:
+                  type: string
+                prescriptions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Prescription'
+      responses:
+        '200':
+          description: Đã cập nhật
+          content:
+            application/json:
+              schema:
                 $ref: '#/components/schemas/RecordView'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: NOT_ASSIGNED_DOCTOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy hồ sơ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: RECORD_FINALIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /records/{id}/finalize:
+    post:
+      tags: [Records]
+      summary: Chốt hồ sơ (bác sĩ phụ trách)
+      operationId: postRecordFinalize
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Đã chốt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordView'
+        '403':
+          description: NOT_ASSIGNED_DOCTOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy hồ sơ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: ALREADY_FINALIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: DIAGNOSIS_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /records/{id}/addenda:
+    post:
+      tags: [Records]
+      summary: Lập bản đính chính cho hồ sơ đã chốt
+      operationId: postRecordAddendum
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, content]
+              properties:
+                reason:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '201':
+          description: Đã lập bản đính chính
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddendumView'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: NOT_ASSIGNED_DOCTOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy hồ sơ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: RECORD_NOT_FINALIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: REASON_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /records/{id}/access-logs:
+    get:
+      tags: [Records]
+      summary: Nhật ký truy cập hồ sơ (ADMIN)
+      operationId: getRecordAccessLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Nhật ký, sắp xếp theo at giảm dần
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AccessLogView'
         '404':
           description: Không tìm thấy hồ sơ
           content:
@@ -94,6 +369,13 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    RecordId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
   schemas:
     HealthStatus:
       type: object
@@ -105,6 +387,16 @@ components:
         db:
           type: string
           enum: [UP, DOWN]
+    Prescription:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        dosage:
+          type: string
+        instructions:
+          type: string
     RecordView:
       type: object
       required: [id, status]
@@ -127,17 +419,63 @@ components:
         prescriptions:
           type: array
           items:
-            type: object
-            properties:
-              name:
-                type: string
-              dosage:
-                type: string
-              instructions:
-                type: string
+            $ref: '#/components/schemas/Prescription'
         finalizedAt:
           type: string
           format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RecordDetailView:
+      allOf:
+        - $ref: '#/components/schemas/RecordView'
+        - type: object
+          required: [addenda]
+          properties:
+            addenda:
+              type: array
+              items:
+                $ref: '#/components/schemas/AddendumView'
+    AddendumView:
+      type: object
+      required: [id, recordId, reason, content, by, at]
+      properties:
+        id:
+          type: string
+        recordId:
+          type: string
+        reason:
+          type: string
+        content:
+          type: string
+        by:
+          type: string
+        at:
+          type: string
+          format: date-time
+    AccessLogView:
+      type: object
+      required: [id, recordId, actorId, role, action, at]
+      properties:
+        id:
+          type: string
+        recordId:
+          type: string
+        actorId:
+          type: string
+        role:
+          type: string
+        action:
+          type: string
+          enum: [CREATE, VIEW, UPDATE, FINALIZE, ADDENDUM]
+        at:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
     ErrorResponse:
       type: object
       required: [error]
