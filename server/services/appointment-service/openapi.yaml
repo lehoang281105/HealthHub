@@ -1,0 +1,364 @@
+openapi: 3.0.3
+info:
+  title: HealthHub Appointment
+  version: 0.1.0
+servers: [{url: /api}]
+security: [{bearerAuth: []}]
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Kiểm tra kết nối MongoDB
+      security: []
+      servers: [{url: 'http://appointment-service:3004'}]
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '503':
+          description: Phụ thuộc không sẵn sàng
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+  /appointments:
+    get:
+      operationId: listAppointments
+      summary: Danh sách lịch theo vai trò
+      parameters:
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/Status'}}
+        - {in: query, name: date, schema: {type: string, format: date}}
+        - {in: query, name: needsAction, schema: {type: boolean}}
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Appointment'}}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: Vi phạm nghiệp vụ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: bookAppointment
+      summary: Đặt lịch (saga hiện trả 501)
+      description: Khi có saga, yêu cầu hợp lệ sẽ trả 201 nếu lịch đã xác nhận hoặc 202 nếu đang chờ đối soát.
+      parameters:
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [slotId], properties: {slotId: {type: string}, patientId: {type: string}, reason: {type: string}}}
+      responses:
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '501':
+          description: Saga chưa triển khai
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /appointments/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    get:
+      operationId: getAppointment
+      summary: Chi tiết và lịch sử
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppointmentDetail'}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /appointments/{id}/cancel:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    post:
+      operationId: cancelAppointment
+      summary: Hủy lịch (saga hiện trả 501)
+      description: Khi có saga, yêu cầu hợp lệ sẽ trả 200 nếu đã hủy hoặc 202 nếu đang trả khung giờ.
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {reason: {type: string}}}
+      responses:
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '501':
+          description: Saga chưa triển khai
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /appointments/{id}/check-in:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    post:
+      operationId: checkIn
+      summary: Lễ tân tiếp nhận
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppointmentDetail'}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Xung đột trạng thái
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /appointments/{id}/start:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    post:
+      operationId: startVisit
+      summary: Bác sĩ phụ trách bắt đầu khám
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppointmentDetail'}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Xung đột trạng thái
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /appointments/{id}/complete:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    post:
+      operationId: completeVisit
+      summary: Bác sĩ phụ trách hoàn tất khám
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppointmentDetail'}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Xung đột trạng thái
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /notifications:
+    get:
+      operationId: listNotifications
+      summary: Thông báo của bệnh nhân
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Notification'}}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /notifications/{id}/read:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    patch:
+      operationId: readNotification
+      summary: Đánh dấu đã đọc
+      responses:
+        '204':
+          description: Đã đọc
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Không có quyền
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /internal/appointments/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
+    get:
+      operationId: getInternalAppointment
+      summary: Tra cứu nội bộ
+      security: []
+      servers: [{url: 'http://appointment-service:3004'}]
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InternalAppointment'}
+        '400':
+          description: Dữ liệu không hợp lệ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Không tìm thấy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Appointment:
+      type: object
+      properties:
+        id: {type: string}
+        patientId: {type: string}
+        doctorId: {type: string}
+        slotId: {type: string}
+        status: {$ref: '#/components/schemas/Status'}
+        reason: {type: string}
+        startAt: {type: string, format: date-time}
+        endAt: {type: string, format: date-time}
+        needsAction: {type: boolean}
+        failureReason: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    InternalAppointment:
+      type: object
+      properties:
+        id: {type: string}
+        patientId: {type: string}
+        doctorId: {type: string}
+        startAt: {type: string, format: date-time}
+        status: {$ref: '#/components/schemas/Status'}
+    Notification:
+      type: object
+      properties:
+        id: {type: string}
+        patientId: {type: string}
+        appointmentId: {type: string}
+        message: {type: string}
+        read: {type: boolean}
+        type: {type: string}
+        createdAt: {type: string, format: date-time}
+    Health:
+      type: object
+      properties:
+        status: {type: string}
+        db: {type: string}
+    History:
+      type: object
+      properties:
+        from: {type: string}
+        to: {type: string}
+        by: {type: string}
+        role: {type: string}
+        at: {type: string, format: date-time}
+        note: {type: string}
+    Status:
+      type: string
+      enum: [PENDING, CONFIRMED, FAILED, CANCELLING, CANCELLED, CHECKED_IN, IN_PROGRESS, COMPLETED, NO_SHOW]
+    AppointmentDetail:
+      allOf:
+        - {$ref: '#/components/schemas/Appointment'}
+        - type: object
+          properties:
+            history: {type: array, items: {$ref: '#/components/schemas/History'}}
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message, correlationId]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            correlationId: {type: string}
+            details: {type: object}

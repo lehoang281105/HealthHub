@@ -4,11 +4,20 @@ networks:
   clinic-net:
 
 volumes:
+  identity-keys:
   identity-db-data:
   patient-db-data:
   scheduling-db-data:
   appointment-db-data:
   medical-record-db-data:
+
+x-http-env: &http-env
+  RESILIENCE: ${RESILIENCE:-on}
+  HTTP_TIMEOUT_MS: ${HTTP_TIMEOUT_MS:-2000}
+  HTTP_RETRIES: ${HTTP_RETRIES:-1}
+  CB_ERROR_PCT: ${CB_ERROR_PCT:-50}
+  CB_VOLUME: ${CB_VOLUME:-5}
+  CB_RESET_MS: ${CB_RESET_MS:-10000}
 
 x-mongo-health: &mongo-health
   test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
@@ -62,8 +71,13 @@ services:
   identity-service:
     build: { context: ., dockerfile: server/services/identity-service/Dockerfile }
     environment:
+      <<: *http-env
       PORT: 3001
+      PATIENT_SERVICE_URL: http://patient-service:3002
+      JWT_PRIVATE_KEY_PATH: /var/lib/healthhub/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /var/lib/healthhub/keys/public.pem
       MONGO_URL: mongodb://identity-db:27017/identity
+    volumes: [identity-keys:/var/lib/healthhub/keys]
     depends_on:
       identity-db: { condition: service_healthy }
     networks: [clinic-net]
@@ -71,6 +85,7 @@ services:
   patient-service:
     build: { context: ., dockerfile: server/services/patient-service/Dockerfile }
     environment:
+      <<: *http-env
       PORT: 3002
       MONGO_URL: mongodb://patient-db:27017/patient
       IDENTITY_SERVICE_URL: http://identity-service:3001
@@ -81,6 +96,7 @@ services:
   scheduling-service:
     build: { context: ., dockerfile: server/services/scheduling-service/Dockerfile }
     environment:
+      <<: *http-env
       PORT: 3003
       MONGO_URL: mongodb://scheduling-db:27017/scheduling
       RABBITMQ_URL: amqp://rabbitmq:5672
@@ -93,14 +109,14 @@ services:
     build: { context: ., dockerfile: server/services/appointment-service/Dockerfile }
     image: healthhub/appointment-service
     environment:
+      <<: *http-env
       PORT: 3004
       ROLE: api
       MONGO_URL: mongodb://appointment-db:27017/appointment
       PATIENT_SERVICE_URL: http://patient-service:3002
       SCHEDULING_SERVICE_URL: http://scheduling-service:3003
       RABBITMQ_URL: amqp://rabbitmq:5672
-      HTTP_TIMEOUT_MS: 2000
-      HTTP_RETRIES: 1
+      HOLD_DEADLINE_MS: ${HOLD_DEADLINE_MS:-8000}
     depends_on:
       appointment-db: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -108,10 +124,14 @@ services:
 
   # cùng image với appointment-service, chỉ đổi entrypoint
   appointment-worker:
+    build: { context: ., dockerfile: server/services/appointment-service/Dockerfile }
     image: healthhub/appointment-service
+    restart: on-failure
     command: ["node", "services/appointment-service/worker.js"]
     environment:
+      <<: *http-env
       ROLE: worker
+      RECONCILE_BASE_MS: ${RECONCILE_BASE_MS:-10000}
       MONGO_URL: mongodb://appointment-db:27017/appointment
       SCHEDULING_SERVICE_URL: http://scheduling-service:3003
       RABBITMQ_URL: amqp://rabbitmq:5672
@@ -123,6 +143,7 @@ services:
   medical-record-service:
     build: { context: ., dockerfile: server/services/medical-record-service/Dockerfile }
     environment:
+      <<: *http-env
       PORT: 3005
       MONGO_URL: mongodb://medical-record-db:27017/medical-record
       APPOINTMENT_SERVICE_URL: http://appointment-service:3004
@@ -135,6 +156,7 @@ services:
     build: { context: ., dockerfile: server/gateway/Dockerfile }
     ports: ["8000:8000"]
     environment:
+      <<: *http-env
       PORT: 8000
       IDENTITY_SERVICE_URL: http://identity-service:3001
       PATIENT_SERVICE_URL: http://patient-service:3002
