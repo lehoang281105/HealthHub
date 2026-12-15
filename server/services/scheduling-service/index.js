@@ -1,10 +1,12 @@
 'use strict';
 
 const path = require('node:path');
+const crypto = require('node:crypto');
 
-const { createDb } = require('../../shared/db');
+const { createDb, ObjectId } = require('../../shared/db');
 const { createApp, E, h, requireAuth, requireRole } = require('../../shared/app');
 const { cleanView, todayVN, isValidDateString } = require('../../shared/errors');
+const { startOutbox } = require('./outbox');
 
 const SLOT_MINUTES = Number(process.env.SLOT_MINUTES) || 30;
 // 'naive' chỉ dùng cho TN3 "trước" (đọc rồi ghi); mặc định là cập nhật nguyên tử.
@@ -53,6 +55,33 @@ function parseSchedulePayload(body) {
   return { date, startTime, endTime, startMin, endMin };
 }
 
+function toLeaveView(doc) {
+  return cleanView({
+    id: String(doc._id),
+    doctorId: doc.doctorId,
+    from: doc.from,
+    to: doc.to,
+    reason: doc.reason,
+    affectedCount: doc.affectedCount,
+    createdAt: doc.createdAt,
+  });
+}
+
+function parseLeaveBody(body) {
+  const { from, to, reason } = body || {};
+  if (!from || !to || typeof from !== 'string' || typeof to !== 'string' ||
+      Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
+    throw E.badRequest('INVALID_TIME', 'from/to phải là thời điểm ISO 8601 hợp lệ');
+  }
+  const fromDate = new Date(from);
+  const toDate = new Date(to);
+  if (toDate <= fromDate) throw E.unprocessable('INVALID_TIME_RANGE', 'to phải sau from');
+  if (typeof reason !== 'string' || reason.trim() === '') {
+    throw E.unprocessable('REASON_REQUIRED', 'Lịch nghỉ phải có lý do');
+  }
+  return { from: fromDate, to: toDate, reason: reason.trim() };
+}
+
 function toHeldSlotView(doc) {
   return cleanView({
     id: String(doc._id),
@@ -93,6 +122,7 @@ function createSchedulingApp({ db }) {
   const doctors = db.collection('doctors');
   const schedules = db.collection('work_schedules');
   const slots = db.collection('slots');
+  const leaves = db.collection('leaves');
 
   // ===== Chuyên khoa =====
   app.get('/specialties', requireAuth, h(async (_req, res) => {
@@ -176,6 +206,48 @@ function createSchedulingApp({ db }) {
       schedule: cleanView({ id: String(insertedId), doctorId: req.params.id, date, startTime, endTime }),
       slotsCreated: insertedSlots,
     });
+  }));
+
+  // ===== Lịch nghỉ đột xuất (+ outbox) =====
+  app.post('/doctors/:id/leaves', requireRole('DOCTOR', 'ADMIN'), h(async (req, res) => {
+    assertValidId(req.params.id);
+    if (req.user.role === 'DOCTOR' && req.user.subjectId !== req.params.id) {
+      throw E.forbidden('NOT_OWNER', 'Bác sĩ chỉ được khai báo lịch nghỉ của chính mình');
+    }
+    const doctor = await doctors.findOne({ _id: req.params.id });
+    if (!doctor) throw E.notFound('DOCTOR_NOT_FOUND', 'Không tìm thấy bác sĩ');
+
+    const { from, to, reason } = parseLeaveBody(req.body);
+
+    const overlap = await leaves.findOne({ doctorId: req.params.id, from: { $lt: to }, to: { $gt: from } });
+    if (overlap) throw E.conflict('LEAVE_OVERLAP', 'Lịch nghỉ chồng lấn với lịch nghỉ đã có');
+
+    // Khóa slot trống trong khoảng nghỉ: AVAILABLE -> BLOCKED (slot HELD giữ nguyên, do Appointment xử lý)
+    const range = { doctorId: req.params.id, startAt: { $gte: from, $lt: to } };
+    await slots.updateMany({ ...range, status: 'AVAILABLE' }, { $set: { status: 'BLOCKED' } });
+    const affectedCount = await slots.countDocuments({ ...range, status: 'HELD' });
+
+    const _id = new ObjectId().toHexString();
+    const createdAt = new Date();
+    const event = {
+      eventId: crypto.randomUUID(),
+      type: 'DOCTOR_LEAVE',
+      occurredAt: createdAt.toISOString(),
+      payload: {
+        leaveId: _id,
+        doctorId: req.params.id,
+        from: from.toISOString(),
+        to: to.toISOString(),
+        reason,
+      },
+    };
+    // Outbox mức document: sự kiện nằm cùng document, published: false cho tới khi phát xong
+    await leaves.insertOne({
+      _id, doctorId: req.params.id, from, to, reason, affectedCount, createdAt, event, published: false,
+    });
+
+    res.status(201).location(`/doctors/${req.params.id}/leaves/${_id}`)
+      .json(toLeaveView({ _id, doctorId: req.params.id, from, to, reason, affectedCount, createdAt }));
   }));
 
   // ===== Khung giờ trống theo ngày =====
@@ -290,9 +362,12 @@ async function main() {
   await db.collection('slots').createIndex({ doctorId: 1, startAt: 1 }, { unique: true });
   await db.collection('slots').createIndex({ status: 1, startAt: 1 });
   await db.collection('slots').createIndex({ appointmentId: 1 });
+  await db.collection('leaves').createIndex({ doctorId: 1, from: 1, to: 1 });
+  await db.collection('leaves').createIndex({ published: 1, _id: 1 });
 
   const server = createSchedulingApp({ db }).listen(process.env.PORT || 3003);
-  const stop = () => server.close(() => db.close());
+  const outbox = startOutbox({ db });
+  const stop = () => { outbox.stop().finally(() => server.close(() => db.close())); };
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
 }
