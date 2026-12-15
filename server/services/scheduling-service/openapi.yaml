@@ -240,6 +240,130 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /internal/slots/{id}/hold:
+    post:
+      tags: [Internal]
+      summary: Giữ khung giờ nguyên tử (do Appointment Service gọi)
+      description: >-
+        Cập nhật có điều kiện (status AVAILABLE và còn trong tương lai). Idempotent theo
+        appointmentId. Yêu cầu tới sau deadline bị từ chối 409 HOLD_EXPIRED.
+      operationId: postInternalSlotHold
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId]
+              properties:
+                appointmentId:
+                  type: string
+                deadline:
+                  type: string
+                  format: date-time
+                  description: Hạn chót giữ giờ (ISO 8601)
+      responses:
+        '200':
+          description: Đã giữ giờ (hoặc gửi lại cùng appointmentId)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldSlotView'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SLOT_UNAVAILABLE hoặc HOLD_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: SLOT_IN_PAST
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/slots/{id}/release:
+    post:
+      tags: [Internal]
+      summary: Trả khung giờ (bù trừ, do Appointment Service gọi)
+      description: Idempotent; slot đã AVAILABLE thì trả lần hai vẫn 200. Slot của lịch khác thì 409 HOLD_MISMATCH.
+      operationId: postInternalSlotRelease
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId]
+              properties:
+                appointmentId:
+                  type: string
+      responses:
+        '200':
+          description: Khung giờ đã trở về AVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotView'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: HOLD_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/slots/holds/{appointmentId}:
+    get:
+      tags: [Internal]
+      summary: Tra cứu khung giờ đang giữ cho một lịch hẹn (do worker đối soát gọi)
+      operationId: getInternalSlotHold
+      security: []
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Khung giờ đang HELD cho lịch này
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldSlotView'
+        '404':
+          description: Không có khung giờ nào đang giữ cho lịch này
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -307,6 +431,28 @@ components:
         status:
           type: string
           enum: [AVAILABLE]
+    HeldSlotView:
+      type: object
+      required: [id, doctorId, startAt, endAt, status, appointmentId, heldAt]
+      properties:
+        id:
+          type: string
+        doctorId:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [HELD]
+        appointmentId:
+          type: string
+        heldAt:
+          type: string
+          format: date-time
     ErrorResponse:
       type: object
       required: [error]

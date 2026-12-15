@@ -7,6 +7,8 @@ const { createApp, E, h, requireAuth, requireRole } = require('../../shared/app'
 const { cleanView, todayVN, isValidDateString } = require('../../shared/errors');
 
 const SLOT_MINUTES = Number(process.env.SLOT_MINUTES) || 30;
+// 'naive' chỉ dùng cho TN3 "trước" (đọc rồi ghi); mặc định là cập nhật nguyên tử.
+const HOLD_MODE = process.env.HOLD_MODE === 'naive' ? 'naive' : 'atomic';
 
 function assertValidId(id) {
   if (!/^[0-9a-fA-F]{24}$/.test(String(id))) {
@@ -49,6 +51,39 @@ function parseSchedulePayload(body) {
     throw E.unprocessable('INVALID_TIME_RANGE', `Khoảng thời gian phải chia hết cho ${SLOT_MINUTES} phút`);
   }
   return { date, startTime, endTime, startMin, endMin };
+}
+
+function toHeldSlotView(doc) {
+  return cleanView({
+    id: String(doc._id),
+    doctorId: doc.doctorId,
+    startAt: doc.startAt,
+    endAt: doc.endAt,
+    status: doc.status,
+    appointmentId: doc.appointmentId,
+    heldAt: doc.heldAt,
+  });
+}
+
+function toSlotView(doc) {
+  return cleanView({
+    id: String(doc._id),
+    doctorId: doc.doctorId,
+    startAt: doc.startAt,
+    endAt: doc.endAt,
+    status: doc.status,
+  });
+}
+
+function parseHoldBody(body) {
+  const { appointmentId, deadline } = body || {};
+  if (!appointmentId || typeof appointmentId !== 'string') {
+    throw E.validation('appointmentId', 'appointmentId là bắt buộc');
+  }
+  if (deadline !== undefined && Number.isNaN(Date.parse(deadline))) {
+    throw E.badRequest('INVALID_DEADLINE', 'deadline phải là thời điểm ISO 8601 hợp lệ');
+  }
+  return { appointmentId, deadline: deadline ? Date.parse(deadline) : null };
 }
 
 function createSchedulingApp({ db }) {
@@ -166,6 +201,80 @@ function createSchedulingApp({ db }) {
       endAt: doc.endAt,
       status: doc.status,
     })));
+  }));
+
+  // ===== Nội bộ: giữ / trả giờ (Appointment và worker gọi) =====
+  app.post('/internal/slots/:id/hold', h(async (req, res) => {
+    assertValidId(req.params.id);
+    const { appointmentId, deadline } = parseHoldBody(req.body);
+    const now = new Date();
+
+    // Yêu cầu tới sau hạn chót (bị kẹt trên đường) không được giữ giờ nữa,
+    // trừ khi chính lịch này đã giữ được giờ từ trước (gửi lại → idempotent).
+    if (deadline !== null && Date.now() > deadline) {
+      const existing = await slots.findOne({ _id: req.params.id, appointmentId });
+      if (!existing) throw E.conflict('HOLD_EXPIRED', 'Yêu cầu giữ giờ đã quá hạn');
+    }
+
+    let held = null;
+    if (HOLD_MODE === 'atomic') {
+      // Cập nhật nguyên tử có điều kiện: hai yêu cầu đồng thời không thể cùng thắng.
+      held = await slots.findOneAndUpdate(
+        { _id: req.params.id, status: 'AVAILABLE', startAt: { $gt: now } },
+        { $set: { status: 'HELD', appointmentId, heldAt: new Date() } },
+        { returnDocument: 'after' }
+      );
+    } else {
+      // Chế độ "trước" cho TN3: đọc rồi ghi (có khe hở giữa đọc và ghi).
+      const current = await slots.findOne({ _id: req.params.id });
+      if (current && current.status === 'AVAILABLE' && current.startAt > now) {
+        await slots.updateOne(
+          { _id: req.params.id },
+          { $set: { status: 'HELD', appointmentId, heldAt: new Date() } }
+        );
+        held = await slots.findOne({ _id: req.params.id });
+      }
+    }
+
+    if (held) return res.json(toHeldSlotView(held));
+
+    const cur = await slots.findOne({ _id: req.params.id });
+    if (!cur) throw E.notFound('SLOT_NOT_FOUND', 'Không tìm thấy khung giờ');
+    if (cur.status === 'HELD' && cur.appointmentId === appointmentId) {
+      return res.json(toHeldSlotView(cur)); // gửi lại → 200
+    }
+    if (cur.status === 'BLOCKED') throw E.conflict('SLOT_UNAVAILABLE', 'Khung giờ đã bị khóa do lịch nghỉ');
+    if (cur.startAt <= now) throw E.unprocessable('SLOT_IN_PAST', 'Khung giờ đã qua');
+    throw E.conflict('SLOT_UNAVAILABLE', 'Khung giờ không còn trống');
+  }));
+
+  app.post('/internal/slots/:id/release', h(async (req, res) => {
+    assertValidId(req.params.id);
+    const { appointmentId } = req.body || {};
+    if (!appointmentId) throw E.validation('appointmentId', 'appointmentId là bắt buộc');
+
+    // Trả giờ nguyên tử: chỉ trả khi chính lịch này đang giữ khung giờ.
+    const released = await slots.findOneAndUpdate(
+      { _id: req.params.id, status: 'HELD', appointmentId },
+      { $set: { status: 'AVAILABLE' }, $unset: { appointmentId: '', heldAt: '' } },
+      { returnDocument: 'after' }
+    );
+    if (released) return res.json(toSlotView(released));
+
+    // Idempotent: trả lần hai (slot đã AVAILABLE, không còn chủ) vẫn 200.
+    const cur = await slots.findOne({ _id: req.params.id });
+    if (!cur) throw E.notFound('SLOT_NOT_FOUND', 'Không tìm thấy khung giờ');
+    if (cur.status === 'AVAILABLE') return res.json(toSlotView(cur));
+    if (cur.status === 'HELD' && cur.appointmentId !== appointmentId) {
+      throw E.conflict('HOLD_MISMATCH', 'Khung giờ đang được giữ bởi lịch khác');
+    }
+    throw E.conflict('HOLD_MISMATCH', 'Khung giờ không thuộc lịch này');
+  }));
+
+  app.get('/internal/slots/holds/:appointmentId', h(async (req, res) => {
+    const doc = await slots.findOne({ appointmentId: req.params.appointmentId, status: 'HELD' });
+    if (!doc) throw E.notFound('HOLD_NOT_FOUND', 'Không có khung giờ nào đang giữ cho lịch này');
+    res.json(toHeldSlotView(doc));
   }));
 
   return app;
