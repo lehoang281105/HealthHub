@@ -1,0 +1,446 @@
+openapi: 3.0.3
+info:
+  title: HealthHub Identity Service API
+  version: 0.1.0
+  description: Dịch vụ quản lý định danh, xác thực JWT RS256, xoay vòng refresh token và tài khoản nhân viên.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8000/api
+    description: API Gateway
+  - url: http://localhost:3001
+    description: Identity Service (trực tiếp nội bộ)
+tags:
+  - name: Auth
+    description: Đăng nhập, làm mới token, đăng xuất và đổi mật khẩu
+  - name: Accounts
+    description: Quản trị tài khoản nhân viên và trạng thái tài khoản
+  - name: Internal
+    description: Endpoint nội bộ phục vụ hạ tầng xác thực
+paths:
+  /health:
+    get:
+      tags: [Internal]
+      summary: Kiểm tra trạng thái hoạt động của Identity Service
+      operationId: getIdentityHealth
+      security: []
+      responses:
+        '200':
+          description: Service và MongoDB đang hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Mất kết nối tới cơ sở dữ liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /.well-known/jwks.json:
+    get:
+      tags: [Internal]
+      summary: Xuất khóa công khai RS256 ở định dạng JWK cho API Gateway
+      operationId: getJwks
+      security: []
+      responses:
+        '200':
+          description: Danh sách JWK công khai hiện hành
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/JwkKey'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập và nhận cặp Access Token (RS256) cùng Refresh Token
+      operationId: postAuthLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: Thiếu trường bắt buộc hoặc sai định dạng email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Sai email hoặc mật khẩu (INVALID_CREDENTIALS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Tài khoản bị khóa (ACCOUNT_LOCKED) hoặc chưa hoàn tất hồ sơ (ACCOUNT_NOT_READY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Quá giới hạn số lần đăng nhập cho phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Đổi Refresh Token lấy cặp token mới (xoay vòng, thu hồi token cũ ngay lập tức)
+      operationId: postAuthRefresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Làm mới token thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: Thiếu refreshToken
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Refresh token không hợp lệ, hết hạn hoặc đã dùng (INVALID_REFRESH_TOKEN)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Tài khoản đã bị khóa (ACCOUNT_LOCKED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Đăng xuất và thu hồi Refresh Token
+      operationId: postAuthLogout
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '204':
+          description: Đã thu hồi refresh token
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/password:
+    patch:
+      tags: [Auth]
+      summary: Đổi mật khẩu và thu hồi toàn bộ Refresh Token của tài khoản
+      operationId: patchAuthPassword
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                newPassword:
+                  type: string
+      responses:
+        '204':
+          description: Đổi mật khẩu thành công
+        '400':
+          description: Thiếu trường bắt buộc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Mật khẩu hiện tại không đúng hoặc chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Mật khẩu mới không đủ mạnh (WEAK_PASSWORD)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts:
+    post:
+      tags: [Accounts]
+      summary: ADMIN cấp tài khoản nhân viên (DOCTOR, RECEPTIONIST, ADMIN)
+      operationId: postAccounts
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                role:
+                  type: string
+                  enum: [DOCTOR, RECEPTIONIST, ADMIN]
+                fullName:
+                  type: string
+                phone:
+                  type: string
+                doctorId:
+                  type: string
+      responses:
+        '201':
+          description: Đã tạo tài khoản nhân viên
+          headers:
+            Location:
+              schema:
+                type: string
+              description: Đường dẫn tài nguyên tài khoản vừa tạo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountView'
+        '400':
+          description: Dữ liệu đầu vào sai định dạng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không có quyền ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Trùng email đã tồn tại (EMAIL_EXISTS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Vai trò không hợp lệ (INVALID_ROLE), mật khẩu yếu (WEAK_PASSWORD) hoặc thiếu doctorId cho bác sĩ (DOCTOR_ID_REQUIRED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /accounts/{id}/status:
+    patch:
+      tags: [Accounts]
+      summary: ADMIN khóa hoặc mở khóa tài khoản
+      operationId: patchAccountStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Định danh tài khoản (24 ký tự hex)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, LOCKED]
+      responses:
+        '200':
+          description: Đã cập nhật trạng thái tài khoản
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountView'
+        '400':
+          description: Thiếu trường status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Không có quyền ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy tài khoản
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Giá trị trạng thái không hợp lệ (INVALID_STATUS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status, db]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        db:
+          type: string
+          enum: [UP, DOWN]
+    JwkKey:
+      type: object
+      required: [kty, use, alg, kid, n, e]
+      properties:
+        kty:
+          type: string
+          example: RSA
+        use:
+          type: string
+          example: sig
+        alg:
+          type: string
+          example: RS256
+        kid:
+          type: string
+        n:
+          type: string
+        e:
+          type: string
+    AccountView:
+      type: object
+      required: [id, email, role, status, createdAt]
+      properties:
+        id:
+          type: string
+          example: 675a1b2c3d4e5f6789012345
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [PATIENT, RECEPTIONIST, DOCTOR, ADMIN]
+        status:
+          type: string
+          enum: [PENDING_PROFILE, ACTIVE, LOCKED]
+        subjectId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    TokenPair:
+      type: object
+      required: [tokenType, accessToken, expiresIn, refreshToken, account]
+      properties:
+        tokenType:
+          type: string
+          example: Bearer
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          example: 900
+        refreshToken:
+          type: string
+        account:
+          $ref: '#/components/schemas/AccountView'
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: INVALID_CREDENTIALS
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            correlationId:
+              type: string
