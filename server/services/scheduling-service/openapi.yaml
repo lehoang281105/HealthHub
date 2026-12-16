@@ -316,6 +316,41 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /slots/{id}:
+    delete:
+      tags: [Slots]
+      summary: Xóa khung giờ chưa có lịch hẹn
+      operationId: deleteSlot
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Đã xóa khung giờ
+        '400':
+          description: INVALID_ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SLOT_HAS_APPOINTMENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /internal/slots/{id}/hold:
     post:
       tags: [Internal]

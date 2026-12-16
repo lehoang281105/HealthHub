@@ -275,6 +275,20 @@ function createSchedulingApp({ db }) {
     })));
   }));
 
+  // ===== Xóa khung giờ chưa có lịch =====
+  app.delete('/slots/:id', requireRole('RECEPTIONIST', 'ADMIN'), h(async (req, res) => {
+    assertValidId(req.params.id);
+    const deleted = await slots.findOneAndDelete({
+      ...idFilter(req.params.id),
+      status: { $in: ['AVAILABLE', 'BLOCKED'] },
+    });
+    if (deleted) return res.status(204).end();
+
+    const cur = await slots.findOne(idFilter(req.params.id));
+    if (!cur) throw E.notFound('SLOT_NOT_FOUND', 'Không tìm thấy khung giờ');
+    throw E.conflict('SLOT_HAS_APPOINTMENT', 'Khung giờ đang có lịch hẹn, không thể xóa');
+  }));
+
   // ===== Nội bộ: giữ / trả giờ (Appointment và worker gọi) =====
   app.post('/internal/slots/:id/hold', h(async (req, res) => {
     assertValidId(req.params.id);
@@ -373,3 +387,5 @@ async function main() {
 }
 
 if (require.main === module) main().catch(err => { console.error(err.message); process.exit(1); });
+
+module.exports = { createSchedulingApp };
