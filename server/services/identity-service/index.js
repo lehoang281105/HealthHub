@@ -7,12 +7,15 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 const { createDb, newId, isValidId, idFilter } = require('../../shared/db');
-const { createApp, E, h, requireAuth, requireRole } = require('../../shared/app');
-const { cleanView } = require('../../shared/errors');
+const { createApp, DependencyError, E, h, requireAuth, requireRole } = require('../../shared/app');
+const { cleanView, todayVN, isValidDateString } = require('../../shared/errors');
+const http = require('../../shared/http');
 
 const STAFF_ROLES = ['DOCTOR', 'RECEPTIONIST', 'ADMIN'];
 const ACCOUNT_STATUS_TOGGLE = ['ACTIVE', 'LOCKED'];
+const VALID_GENDERS = ['MALE', 'FEMALE', 'OTHER'];
 const BCRYPT_COST = 10;
+const MAX_RECONCILE_DELAY_MS = 5 * 60 * 1000;
 
 function parseTtlSeconds(ttl = '15m') {
   if (typeof ttl === 'number' && Number.isFinite(ttl)) return ttl;
@@ -96,6 +99,50 @@ function validateStrongPassword(rawPassword, field = 'password') {
   return pw;
 }
 
+function validatePatientProfileInput(body = {}) {
+  if (body.fullName === undefined || body.fullName === null) {
+    throw E.validation('fullName', 'Họ tên (fullName) là bắt buộc');
+  }
+  const fullName = String(body.fullName).trim();
+  if (fullName.length < 1 || fullName.length > 100) {
+    throw E.badRequest('INVALID_NAME', 'Họ tên sau khi cắt khoảng trắng phải dài từ 1 đến 100 ký tự');
+  }
+
+  if (body.phone === undefined || body.phone === null) {
+    throw E.validation('phone', 'Số điện thoại (phone) là bắt buộc');
+  }
+  const phone = String(body.phone).trim();
+  if (!/^0\d{9}$/.test(phone)) {
+    throw E.badRequest('INVALID_PHONE', 'Số điện thoại phải gồm đúng 10 chữ số và bắt đầu bằng số 0');
+  }
+
+  let address;
+  if (body.address !== undefined && body.address !== null) {
+    const trimmedAddr = String(body.address).trim();
+    if (trimmedAddr.length > 0) address = trimmedAddr;
+  }
+
+  let dateOfBirth;
+  if (body.dateOfBirth !== undefined && body.dateOfBirth !== null && body.dateOfBirth !== '') {
+    const dob = String(body.dateOfBirth).trim();
+    if (!isValidDateString(dob) || dob >= todayVN()) {
+      throw E.badRequest('INVALID_DATE', 'Ngày sinh phải có định dạng YYYY-MM-DD hợp lệ và nằm trong quá khứ');
+    }
+    dateOfBirth = dob;
+  }
+
+  let gender;
+  if (body.gender !== undefined && body.gender !== null && body.gender !== '') {
+    const g = String(body.gender).trim();
+    if (!VALID_GENDERS.includes(g)) {
+      throw E.badRequest('INVALID_GENDER', 'Giới tính chỉ chấp nhận MALE, FEMALE hoặc OTHER');
+    }
+    gender = g;
+  }
+
+  return cleanView({ fullName, phone, address, dateOfBirth, gender });
+}
+
 function toAccountView(doc) {
   return cleanView({
     id: String(doc._id),
@@ -107,7 +154,7 @@ function toAccountView(doc) {
   });
 }
 
-function createIdentityApp({ db }) {
+function createIdentityApp({ db, patientServiceUrl: configuredPatientUrl } = {}) {
   const openapiPath = path.join(__dirname, 'openapi.yaml');
   const app = createApp('identity-service', { db, openapiPath });
   const keys = loadOrGenerateKeys(app.logger);
@@ -115,6 +162,8 @@ function createIdentityApp({ db }) {
   const accessTokenTtlSec = parseTtlSeconds(process.env.ACCESS_TOKEN_TTL || '15m');
   const refreshTtlDays = Number(process.env.REFRESH_TOKEN_TTL_DAYS) || 7;
   const refreshTtlMs = refreshTtlDays * 24 * 60 * 60 * 1000;
+  const getPatientServiceUrl = () =>
+    configuredPatientUrl || process.env.PATIENT_SERVICE_URL || 'http://localhost:3002';
 
   const accountsCol = () => db.collection('accounts');
   const refreshTokensCol = () => db.collection('refresh_tokens');
@@ -158,12 +207,232 @@ function createIdentityApp({ db }) {
     };
   }
 
+  /**
+   * Một lượt đối soát các tài khoản PENDING_PROFILE chưa tạo xong hồ sơ ở Patient Service.
+   */
+  async function reconcilePendingProfilesOnce() {
+    if (process.env.RESILIENCE === 'off') return { processed: 0 };
+
+    const now = new Date();
+    const baseDelayMs = Number(process.env.IDENTITY_RECONCILE_BASE_MS) || 1500;
+    const candidates = await accountsCol()
+      .find({ status: 'PENDING_PROFILE' })
+      .limit(25)
+      .toArray();
+
+    let processed = 0;
+    for (const doc of candidates) {
+      if (!doc.pendingProfile) continue;
+      if (doc.nextReconcileAt && new Date(doc.nextReconcileAt).getTime() > now.getTime()) {
+        continue;
+      }
+
+      const accountId = String(doc._id);
+      processed += 1;
+
+      try {
+        const patient = await http.call(getPatientServiceUrl(), '/internal/patients', {
+          service: 'patient-service',
+          breaker: 'patient:reconcile',
+          method: 'POST',
+          timeoutMs: 1000,
+          retries: 0,
+          headers: { 'Idempotency-Key': accountId },
+          body: { accountId, ...doc.pendingProfile },
+        });
+
+        await accountsCol().updateOne(
+          { ...idFilter(accountId), status: 'PENDING_PROFILE' },
+          {
+            $set: {
+              status: 'ACTIVE',
+              subjectId: String(patient.id),
+              updatedAt: new Date().toISOString(),
+            },
+            $unset: {
+              pendingProfile: '',
+              reconcileAttempts: '',
+              nextReconcileAt: '',
+            },
+          }
+        );
+        app.logger.info({ accountId, patientId: patient.id }, 'Reconciled PENDING_PROFILE account to ACTIVE');
+      } catch (err) {
+        if (!(err instanceof DependencyError)) {
+          // Lỗi nghiệp vụ từ Patient (ví dụ 409 PHONE_EXISTS) -> bù trừ xóa tài khoản PENDING_PROFILE
+          await accountsCol().deleteOne({ ...idFilter(accountId), status: 'PENDING_PROFILE' });
+          app.logger.warn(
+            { accountId, errCode: err.code },
+            'Compensated PENDING_PROFILE account during reconciliation due to business error'
+          );
+          continue;
+        }
+
+        const attempts = (Number(doc.reconcileAttempts) || 0) + 1;
+        const delayMs = Math.min(baseDelayMs * 2 ** (attempts - 1), MAX_RECONCILE_DELAY_MS);
+        await accountsCol().updateOne(
+          { ...idFilter(accountId), status: 'PENDING_PROFILE' },
+          {
+            $set: {
+              reconcileAttempts: attempts,
+              nextReconcileAt: new Date(Date.now() + delayMs),
+              updatedAt: new Date().toISOString(),
+            },
+          }
+        );
+      }
+    }
+
+    return { processed };
+  }
+
+  let reconcileTimer = null;
+  let reconciling = false;
+
+  function startReconciler(intervalMs = Number(process.env.IDENTITY_RECONCILE_INTERVAL_MS) || 1000) {
+    if (reconcileTimer || process.env.RESILIENCE === 'off') return;
+    reconcileTimer = setInterval(async () => {
+      if (reconciling || process.env.RESILIENCE === 'off') return;
+      reconciling = true;
+      try {
+        await reconcilePendingProfilesOnce();
+      } catch (err) {
+        app.logger.error({ err }, 'Error in PENDING_PROFILE reconciler tick');
+      } finally {
+        reconciling = false;
+      }
+    }, intervalMs);
+    if (reconcileTimer.unref) reconcileTimer.unref();
+  }
+
+  function stopReconciler() {
+    if (reconcileTimer) {
+      clearInterval(reconcileTimer);
+      reconcileTimer = null;
+    }
+  }
+
   // 1. JWKS nội bộ cho API Gateway nạp khóa công khai
   app.get('/.well-known/jwks.json', (_req, res) => {
     res.json(keys.jwks);
   });
 
-  // 2. Đăng nhập
+  // 2. Đăng ký bệnh nhân mới (Saga: Identity -> Patient, có bù trừ & trạng thái PENDING_PROFILE)
+  app.post(
+    '/auth/register',
+    h(async (req, res) => {
+      const body = req.body || {};
+      const email = validateEmail(body.email);
+      const password = validateStrongPassword(body.password, 'password');
+      const profileData = validatePatientProfileInput(body);
+
+      const accountId = newId();
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const resilienceOff = process.env.RESILIENCE === 'off';
+
+      // Khi RESILIENCE=off (chế độ đối chứng TN2b "Trước"): tạo ACTIVE ngay, không bù trừ, không đối soát
+      const doc = {
+        _id: accountId,
+        email,
+        passwordHash: await bcrypt.hash(password, BCRYPT_COST),
+        role: 'PATIENT',
+        status: resilienceOff ? 'ACTIVE' : 'PENDING_PROFILE',
+        ...(resilienceOff
+          ? {}
+          : {
+              pendingProfile: profileData,
+              reconcileAttempts: 0,
+              // Đặt trễ 4s để vòng đối soát nền không tranh chấp khi lời gọi gốc đang chờ timeout + retry (~2.2s)
+              nextReconcileAt: new Date(now.getTime() + 4000),
+            }),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      try {
+        await accountsCol().insertOne(doc);
+      } catch (err) {
+        if (err && err.code === 11000) {
+          throw E.conflict('EMAIL_EXISTS', 'Email đã được sử dụng');
+        }
+        throw err;
+      }
+
+      if (resilienceOff) {
+        const patient = await http.call(getPatientServiceUrl(), '/internal/patients', {
+          service: 'patient-service',
+          breaker: 'patient:create',
+          method: 'POST',
+          headers: { 'Idempotency-Key': accountId },
+          body: { accountId, ...profileData },
+        });
+        const updated = await accountsCol().findOneAndUpdate(
+          idFilter(accountId),
+          { $set: { subjectId: String(patient.id), updatedAt: new Date().toISOString() } },
+          { returnDocument: 'after' }
+        );
+        const tokenPair = await issueTokenPair(updated || { ...doc, subjectId: String(patient.id) });
+        res.setHeader('Location', `/patients/${patient.id}`);
+        return res.status(201).json(tokenPair);
+      }
+
+      try {
+        const patient = await http.call(getPatientServiceUrl(), '/internal/patients', {
+          service: 'patient-service',
+          breaker: 'patient:create',
+          method: 'POST',
+          timeoutMs: 1000,
+          retries: 1,
+          headers: { 'Idempotency-Key': accountId },
+          body: { accountId, ...profileData },
+        });
+
+        const activated = await accountsCol().findOneAndUpdate(
+          idFilter(accountId),
+          {
+            $set: {
+              status: 'ACTIVE',
+              subjectId: String(patient.id),
+              updatedAt: new Date().toISOString(),
+            },
+            $unset: {
+              pendingProfile: '',
+              reconcileAttempts: '',
+              nextReconcileAt: '',
+            },
+          },
+          { returnDocument: 'after' }
+        );
+
+        const finalAccount = activated || {
+          ...doc,
+          status: 'ACTIVE',
+          subjectId: String(patient.id),
+        };
+        const tokenPair = await issueTokenPair(finalAccount);
+        res.setHeader('Location', `/patients/${patient.id}`);
+        return res.status(201).json(tokenPair);
+      } catch (err) {
+        if (err instanceof DependencyError) {
+          // Không kết nối được hoặc timeout khi gọi Patient -> giữ PENDING_PROFILE, trả 202 chờ đối soát
+          await accountsCol().updateOne(idFilter(accountId), {
+            $set: {
+              nextReconcileAt: new Date(Date.now() + 1000),
+              updatedAt: new Date().toISOString(),
+            },
+          });
+          return res.status(202).json({ account: toAccountView(doc) });
+        }
+
+        // Lỗi nghiệp vụ từ Patient (ví dụ 409 PHONE_EXISTS) -> BÙ TRỪ: xóa tài khoản vừa tạo
+        await accountsCol().deleteOne(idFilter(accountId));
+        throw err;
+      }
+    })
+  );
+
+  // 3. Đăng nhập
   app.post(
     '/auth/login',
     h(async (req, res) => {
@@ -195,7 +464,7 @@ function createIdentityApp({ db }) {
     })
   );
 
-  // 3. Làm mới token (xoay vòng refresh token nguyên tử)
+  // 4. Làm mới token (xoay vòng refresh token nguyên tử)
   app.post(
     '/auth/refresh',
     h(async (req, res) => {
@@ -242,7 +511,7 @@ function createIdentityApp({ db }) {
     })
   );
 
-  // 4. Đăng xuất (thu hồi refresh token)
+  // 5. Đăng xuất (thu hồi refresh token)
   app.post(
     '/auth/logout',
     requireAuth,
@@ -266,7 +535,7 @@ function createIdentityApp({ db }) {
     })
   );
 
-  // 5. Đổi mật khẩu (thu hồi toàn bộ refresh token hiện có)
+  // 6. Đổi mật khẩu (thu hồi toàn bộ refresh token hiện có)
   app.patch(
     '/auth/password',
     requireAuth,
@@ -303,7 +572,7 @@ function createIdentityApp({ db }) {
     })
   );
 
-  // 6. ADMIN cấp tài khoản nhân viên (DOCTOR, RECEPTIONIST, ADMIN)
+  // 7. ADMIN cấp tài khoản nhân viên (DOCTOR, RECEPTIONIST, ADMIN)
   app.post(
     '/accounts',
     requireRole('ADMIN'),
@@ -368,7 +637,7 @@ function createIdentityApp({ db }) {
     })
   );
 
-  // 7. ADMIN khóa / mở tài khoản
+  // 8. ADMIN khóa / mở tài khoản
   app.patch(
     '/accounts/:id/status',
     requireRole('ADMIN'),
@@ -408,6 +677,10 @@ function createIdentityApp({ db }) {
     })
   );
 
+  app.reconcilePendingProfilesOnce = reconcilePendingProfilesOnce;
+  app.startReconciler = startReconciler;
+  app.stopReconciler = stopReconciler;
+
   return app;
 }
 
@@ -416,6 +689,7 @@ async function ensureIndexesAndBootstrapAdmin(db, logger) {
   const refreshTokens = db.collection('refresh_tokens');
 
   await accounts.createIndex({ email: 1 }, { unique: true });
+  await accounts.createIndex({ status: 1, nextReconcileAt: 1 });
   await refreshTokens.createIndex({ tokenHash: 1 }, { unique: true });
   await refreshTokens.createIndex({ accountId: 1 });
 
@@ -450,12 +724,14 @@ async function start() {
   await db.connect();
   const app = createIdentityApp({ db });
   await ensureIndexesAndBootstrapAdmin(db, app.logger);
+  app.startReconciler();
 
   const server = app.listen(port, () => {
     app.logger.info({ port }, 'identity-service listening');
   });
 
   const shutdown = async () => {
+    app.stopReconciler();
     server.close();
     await db.close();
     process.exit(0);

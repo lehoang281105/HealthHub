@@ -1,6 +1,8 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const http = require('node:http');
+const https = require('node:https');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -260,14 +262,18 @@ function createGatewayApp(options = {}) {
   app.use(globalLimiter);
   app.post('/api/auth/login', loginLimiter);
 
-  // 6. Khởi tạo bộ proxy cho từng service đích (KHÔNG dùng express.json() trước proxy để giữ nguyên stream body)
+  // 6. Khởi tạo bộ proxy cho từng service đích với kết nối giữ sống (keep-alive)
+  const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 256, keepAliveMsecs: 30000 });
+  const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 256, keepAliveMsecs: 30000 });
+
   const proxies = {};
   for (const [serviceKey, targetUrl] of Object.entries(serviceUrls)) {
+    const agent = String(targetUrl).startsWith('https:') ? httpsAgent : httpAgent;
     proxies[serviceKey] = createProxyMiddleware({
       target: targetUrl,
+      agent,
       changeOrigin: true,
       proxyTimeout: gatewayTimeoutMs,
-      timeout: gatewayTimeoutMs,
       pathRewrite: (pathStr) => pathStr.replace(/^\/api(?=\/|$)/, '') || '/',
       on: {
         proxyReq: (proxyReq, req) => {
@@ -289,7 +295,7 @@ function createGatewayApp(options = {}) {
           const isTimeout =
             err.code === 'ETIMEDOUT' ||
             err.code === 'ESOCKETTIMEDOUT' ||
-            (err.code === 'ECONNRESET' && elapsed >= gatewayTimeoutMs - 150);
+            (err.code === 'ECONNRESET' && elapsed >= gatewayTimeoutMs * 0.85);
 
           writeLog(
             'error',
@@ -400,6 +406,10 @@ function createGatewayApp(options = {}) {
   });
 
   app.jwks = jwks;
+  app.closeAgents = () => {
+    httpAgent.destroy();
+    httpsAgent.destroy();
+  };
   return app;
 }
 
@@ -416,6 +426,7 @@ function start() {
 
   const shutdown = () => {
     jwksManager.stop();
+    app.closeAgents();
     server.close(() => process.exit(0));
   };
   process.on('SIGTERM', shutdown);

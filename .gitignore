@@ -17,3 +17,8 @@ client/node_modules/
 # OS / editor
 .DS_Store
 Thumbs.db
+~$*.docx
+
+# Báo cáo nháp cục bộ
+docs/Bao_cao_cuoi_ky_Dat_lich_kham_Ho_so_y_te.docx
+docs/bao_cao.md
