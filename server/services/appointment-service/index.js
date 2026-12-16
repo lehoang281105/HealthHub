@@ -1,8 +1,8 @@
 const path = require('node:path');
 const { createApp, AppError, h, requireRole } = require('../../shared/app');
 const { createDb, idFilter, isValidId } = require('../../shared/db');
-const { isValidDateString } = require('../../shared/errors');
-const { createTransition, edges } = require('./saga');
+const { E, isValidDateString } = require('../../shared/errors');
+const { createTransition, createSaga, edges } = require('./saga');
 
 const roles = ['PATIENT', 'RECEPTIONIST', 'DOCTOR', 'ADMIN'];
 const statuses = new Set([...Object.keys(edges), ...Object.values(edges).flat()]);
@@ -58,6 +58,7 @@ function createAppointmentApp(db) {
   const appointments = db.collection('appointments');
   const notifications = db.collection('notifications');
   const transition = createTransition(appointments);
+  const saga = createSaga(db, app.logger);
 
   async function find(value, actor) {
     const doc = await appointments.findOne(appointmentIdFilter(value));
@@ -85,12 +86,30 @@ function createAppointmentApp(db) {
   action('check-in', 'RECEPTIONIST', 'CONFIRMED', 'CHECKED_IN');
   action('start', 'DOCTOR', 'CHECKED_IN', 'IN_PROGRESS');
   action('complete', 'DOCTOR', 'IN_PROGRESS', 'COMPLETED');
-  const pendingSaga = () => { throw new AppError(501, 'SAGA_NOT_IMPLEMENTED', 'Saga đặt/hủy lịch chưa được triển khai'); };
-  app.post('/appointments', allow('PATIENT', 'RECEPTIONIST'), (req, res) => {
-    if (!req.get('Idempotency-Key')) throw new AppError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Thiếu Idempotency-Key');
-    pendingSaga();
-  });
-  app.post('/appointments/:id/cancel', allow('PATIENT', 'RECEPTIONIST'), pendingSaga);
+  app.post('/appointments', allow('PATIENT', 'RECEPTIONIST'), h(async (req, res) => {
+    const key = req.get('Idempotency-Key')?.trim();
+    if (!key) throw E.badRequest('IDEMPOTENCY_KEY_REQUIRED', 'Thiếu Idempotency-Key');
+    if (key.length > 128) throw E.validation('Idempotency-Key', 'Idempotency-Key quá dài');
+    const patientId = req.user.role === 'PATIENT' ? req.user.subjectId : req.body?.patientId;
+    const slotId = req.body?.slotId;
+    if (!isValidId(patientId)) throw E.validation('patientId', 'patientId không hợp lệ');
+    if (!isValidId(slotId)) throw E.validation('slotId', 'slotId không hợp lệ');
+    const input = { key, slotId, patientId, reason: readReason(req.body?.reason) };
+    let result;
+    try {
+      result = await saga.book(input, req.user, req.correlationId);
+    } catch (err) {
+      if (err.idempotentReplay) res.setHeader('idempotent-replay', 'true');
+      throw err;
+    }
+    if (result.replay) res.setHeader('idempotent-replay', 'true');
+    res.location('/appointments/' + result.appointment._id).status(result.status).json(view(result.appointment, fields));
+  }));
+  app.post('/appointments/:id/cancel', allow('PATIENT', 'RECEPTIONIST'), h(async (req, res) => {
+    const appointment = await find(req.params.id, req.user);
+    const result = await saga.cancel(appointment, req.user, readReason(req.body?.reason), req.correlationId);
+    res.status(result.status).json(view(result.appointment, fields));
+  }));
 
   app.get('/notifications', allow('PATIENT'), h(async (req, res) => {
     const docs = await notifications.find(scope(req.user)).sort({ createdAt: -1 }).limit(100).toArray();
@@ -106,16 +125,29 @@ function createAppointmentApp(db) {
   return app;
 }
 
-async function main() {
-  const db = createDb();
-  await db.connect();
+function readReason(raw) {
+  if (raw === undefined) return '';
+  if (typeof raw !== 'string' || raw.trim().length > 500) throw E.validation('reason', 'Lý do tối đa 500 ký tự');
+  return raw.trim();
+}
+
+async function ensureAppointmentIndexes(db) {
   for (const [name, key] of [['appointments', 'idempotencyKey'], ['notifications', 'key'], ['processed_events', 'eventId']]) {
     await db.collection(name).createIndex({ [key]: 1 }, { unique: true });
   }
+  await db.collection('appointments').createIndex({ status: 1, reconcileAt: 1 });
+  await db.collection('appointments').createIndex({ doctorId: 1, startAt: 1 });
+  await db.collection('processed_events').createIndex({ doctorId: 1, from: 1, to: 1 });
+}
+
+async function main() {
+  const db = createDb();
+  await db.connect();
+  await ensureAppointmentIndexes(db);
   const server = createAppointmentApp(db).listen(process.env.PORT || 3004);
   const stop = () => server.close(() => db.close());
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
 }
 if (require.main === module) main().catch(err => { console.error(err.message); process.exit(1); });
-module.exports = { createAppointmentApp };
+module.exports = { createAppointmentApp, ensureAppointmentIndexes };

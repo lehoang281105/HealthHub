@@ -95,7 +95,7 @@ Mỗi bảng service dưới đây tham chiếu các view sau. View là dạng d
 | `HeldSlotView` | `id, doctorId, startAt, endAt, status: 'HELD'`, `appointmentId, heldAt` | Chỉ endpoint `/internal/*` trả |
 | `LeaveView` | `id, doctorId, from, to, reason, affectedCount, createdAt` | |
 | `AppointmentView` | `id, patientId, doctorId, slotId, startAt, endAt, status, reason?, needsAction, createdAt, updatedAt` | Dạng chi tiết kèm `history[]`, mỗi dòng `{ from, to, by, role, at, note? }`; ẩn `idempotencyKey`, `sagaStep`, `holdDeadline` |
-| `NotificationView` | `id, patientId, type, appointmentId, message, read, createdAt` | `type`: `APPOINTMENT_CONFIRMED` \| `APPOINTMENT_CANCELLED` \| `DOCTOR_LEAVE` |
+| `NotificationView` | `id, patientId, type, appointmentId, message, read, createdAt` | `type`: `APPOINTMENT_CONFIRMED` \| `APPOINTMENT_CANCELLED` \| `APPOINTMENT_FAILED` \| `DOCTOR_LEAVE` |
 | `RecordView` | `id, appointmentId, patientId, doctorId, status, symptoms, diagnosis?, prescriptions[], finalizedAt?, createdAt, updatedAt` | Mục `prescriptions[]`: `{ name, dosage, instructions }` |
 | `AddendumView` | `id, recordId, reason, content, by, at` | |
 | `AccessLogView` | `id, recordId, actorId, role, action, at, correlationId` | |

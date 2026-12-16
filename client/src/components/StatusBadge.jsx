@@ -36,6 +36,7 @@ const STATUS_MAP = {
   // Notification types
   APPOINTMENT_CONFIRMED: { label: 'Xác nhận lịch', tone: 'success' },
   APPOINTMENT_CANCELLED: { label: 'Hủy lịch', tone: 'neutral' },
+  APPOINTMENT_FAILED: { label: 'Không xác nhận được lịch', tone: 'danger' },
   DOCTOR_LEAVE: { label: 'Bác sĩ nghỉ đột xuất', tone: 'danger' },
 };
 

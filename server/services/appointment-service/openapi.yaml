@@ -53,16 +53,29 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
     post:
       operationId: bookAppointment
-      summary: Đặt lịch (saga hiện trả 501)
-      description: Khi có saga, yêu cầu hợp lệ sẽ trả 201 nếu lịch đã xác nhận hoặc 202 nếu đang chờ đối soát.
+      summary: Đặt lịch
+      description: Trả 201 khi lịch đã xác nhận hoặc 202 khi chưa biết kết quả giữ giờ và cần đối soát.
       parameters:
-        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
       requestBody:
         required: true
         content:
           application/json:
             schema: {type: object, required: [slotId], properties: {slotId: {type: string}, patientId: {type: string}, reason: {type: string}}}
       responses:
+        '201':
+          description: Lịch đã xác nhận hoặc trả lại lịch đã tạo theo Idempotency-Key
+          headers:
+            Location: {schema: {type: string}}
+            idempotent-replay: {schema: {type: boolean}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Appointment'}
+        '202':
+          description: Lịch đang chờ đối soát hoặc đã thất bại trong đối soát
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Appointment'}
         '400':
           description: Dữ liệu không hợp lệ
           content:
@@ -73,8 +86,28 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
-        '501':
-          description: Saga chưa triển khai
+        '404':
+          description: Không tìm thấy bệnh nhân hoặc khung giờ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Khung giờ không còn trống hoặc Idempotency-Key đã dùng cho yêu cầu khác
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: Bệnh nhân không hoạt động hoặc khung giờ đã qua
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Dịch vụ phụ thuộc không sẵn sàng
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '504':
+          description: Hết thời gian tra cứu bệnh nhân
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -110,13 +143,23 @@ paths:
       - {in: path, name: id, required: true, schema: {type: string, pattern: '^[a-fA-F0-9]{24}$'}}
     post:
       operationId: cancelAppointment
-      summary: Hủy lịch (saga hiện trả 501)
-      description: Khi có saga, yêu cầu hợp lệ sẽ trả 200 nếu đã hủy hoặc 202 nếu đang trả khung giờ.
+      summary: Hủy lịch
+      description: Bệnh nhân chỉ được hủy lịch của mình trước giờ khám ít nhất 2 giờ. Lễ tân phải cung cấp lý do.
       requestBody:
         content:
           application/json:
             schema: {type: object, properties: {reason: {type: string}}}
       responses:
+        '200':
+          description: Đã hủy và trả khung giờ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Appointment'}
+        '202':
+          description: Đang chờ đối soát việc trả khung giờ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Appointment'}
         '400':
           description: Dữ liệu không hợp lệ
           content:
@@ -127,8 +170,18 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
-        '501':
-          description: Saga chưa triển khai
+        '404':
+          description: Không tìm thấy lịch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Lịch không ở trạng thái CONFIRMED
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422':
+          description: Quá thời hạn hủy hoặc thiếu lý do
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

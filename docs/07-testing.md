@@ -87,6 +87,16 @@ Mỗi kịch bản nên **tự động hóa hoàn toàn** (script tự khởi đ
 
 ## 4. Đo nền (autocannon)
 
+Các lệnh sau dùng một Docker Compose riêng cho mỗi phép chạy và dọn dữ liệu thử khi kết thúc. Chạy từ thư mục gốc repo sau khi cài dependency bằng `npm ci --prefix server` và mở Docker Desktop.
+
+```sh
+node server/tests/fault/tn1.js
+node server/tests/fault/tn4.js
+npm run test:perf
+```
+
+TN1 so sánh hai chế độ của Appointment với Scheduling trễ 3 s và 12 s. TN4 dùng một consumer đối chứng xử lý lặp và một lần phát trực tiếp khi RabbitMQ dừng, sau đó kiểm tra consumer, DLQ và outbox trong hệ thống.
+
 Đo khi không có sự cố để có mốc so sánh:
 
 | Phép đo | Cách đo |
