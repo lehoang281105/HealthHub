@@ -240,6 +240,241 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /doctors/{id}/leaves:
+    post:
+      tags: [Doctors]
+      summary: Khai báo lịch nghỉ đột xuất (khóa giờ trống, ghi sự kiện outbox)
+      description: >-
+        DOCTOR chỉ được khai báo cho chính mình (403 NOT_OWNER), ADMIN được mọi bác sĩ.
+        Slot AVAILABLE trong khoảng nghỉ chuyển BLOCKED; affectedCount là số slot đang HELD.
+        Sự kiện được ghi cùng document (published false) rồi vòng outbox phát lên
+        hàng đợi appointment.doctor-leave.
+      operationId: postDoctorLeave
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to, reason]
+              properties:
+                from:
+                  type: string
+                  format: date-time
+                to:
+                  type: string
+                  format: date-time
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Đã khai báo lịch nghỉ
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveView'
+        '400':
+          description: INVALID_ID hoặc INVALID_TIME
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: NOT_OWNER hoặc FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy bác sĩ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: LEAVE_OVERLAP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: REASON_REQUIRED hoặc INVALID_TIME_RANGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /slots/{id}:
+    delete:
+      tags: [Slots]
+      summary: Xóa khung giờ chưa có lịch hẹn
+      operationId: deleteSlot
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Đã xóa khung giờ
+        '400':
+          description: INVALID_ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SLOT_HAS_APPOINTMENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/slots/{id}/hold:
+    post:
+      tags: [Internal]
+      summary: Giữ khung giờ nguyên tử (do Appointment Service gọi)
+      description: >-
+        Cập nhật có điều kiện (status AVAILABLE và còn trong tương lai). Idempotent theo
+        appointmentId. Yêu cầu tới sau deadline bị từ chối 409 HOLD_EXPIRED.
+      operationId: postInternalSlotHold
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId]
+              properties:
+                appointmentId:
+                  type: string
+                deadline:
+                  type: string
+                  format: date-time
+                  description: Hạn chót giữ giờ (ISO 8601)
+      responses:
+        '200':
+          description: Đã giữ giờ (hoặc gửi lại cùng appointmentId)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldSlotView'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: SLOT_UNAVAILABLE hoặc HOLD_EXPIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: SLOT_IN_PAST
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/slots/{id}/release:
+    post:
+      tags: [Internal]
+      summary: Trả khung giờ (bù trừ, do Appointment Service gọi)
+      description: Idempotent; slot đã AVAILABLE thì trả lần hai vẫn 200. Slot của lịch khác thì 409 HOLD_MISMATCH.
+      operationId: postInternalSlotRelease
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appointmentId]
+              properties:
+                appointmentId:
+                  type: string
+      responses:
+        '200':
+          description: Khung giờ đã trở về AVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlotView'
+        '404':
+          description: Không tìm thấy khung giờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: HOLD_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/slots/holds/{appointmentId}:
+    get:
+      tags: [Internal]
+      summary: Tra cứu khung giờ đang giữ cho một lịch hẹn (do worker đối soát gọi)
+      operationId: getInternalSlotHold
+      security: []
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Khung giờ đang HELD cho lịch này
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldSlotView'
+        '404':
+          description: Không có khung giờ nào đang giữ cho lịch này
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -307,6 +542,49 @@ components:
         status:
           type: string
           enum: [AVAILABLE]
+    HeldSlotView:
+      type: object
+      required: [id, doctorId, startAt, endAt, status, appointmentId, heldAt]
+      properties:
+        id:
+          type: string
+        doctorId:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [HELD]
+        appointmentId:
+          type: string
+        heldAt:
+          type: string
+          format: date-time
+    LeaveView:
+      type: object
+      required: [id, doctorId, from, to, reason, affectedCount, createdAt]
+      properties:
+        id:
+          type: string
+        doctorId:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        affectedCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
     ErrorResponse:
       type: object
       required: [error]
