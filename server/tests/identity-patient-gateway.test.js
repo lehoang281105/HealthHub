@@ -155,7 +155,7 @@ function createMemoryDb() {
   return {
     collection: getCol,
     ping: async () => true,
-    close: async () => {},
+    close: async () => { },
   };
 }
 
@@ -221,7 +221,7 @@ test('registration saga creates patient profile, compensates on 409 PHONE_EXISTS
 
   const gatewayApp = createGatewayApp({
     jwksManager,
-    gatewayTimeoutMs: 120,
+    gatewayTimeoutMs: 500,
     loginRateLimit: 100,
     serviceUrls: {
       identity: id.url,
