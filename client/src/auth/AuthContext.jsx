@@ -1,0 +1,91 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, clearSession, getSession, setSession, subscribeSession } from '../api';
+
+const AuthContext = createContext(null);
+
+export function defaultRouteForRole(role) {
+  switch (role) {
+    case 'DOCTOR':
+      return '/appointments';
+    case 'ADMIN':
+      return '/admin';
+    case 'PATIENT':
+    case 'RECEPTIONIST':
+    default:
+      return '/slots';
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [session, setLocalSession] = useState(() => getSession());
+
+  useEffect(() => {
+    return subscribeSession((next) => setLocalSession(next));
+  }, []);
+
+  const login = useCallback(async (email, password) => {
+    const { data } = await api.login(email, password);
+    const next = {
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken,
+      expiresIn: data.expiresIn,
+      account: data.account,
+    };
+    setSession(next);
+    return next.account;
+  }, []);
+
+  const register = useCallback(async (payload) => {
+    const res = await api.register(payload);
+    if (res.status === 202) {
+      return { pendingProfile: true, account: res.data?.account };
+    }
+    const next = {
+      accessToken: res.data.accessToken,
+      refreshToken: res.data.refreshToken,
+      expiresIn: res.data.expiresIn,
+      account: res.data.account,
+    };
+    setSession(next);
+    return { pendingProfile: false, account: next.account };
+  }, []);
+
+  const logout = useCallback(async () => {
+    const current = getSession();
+    try {
+      if (current?.accessToken) {
+        await api.logout(current.refreshToken);
+      }
+    } catch {
+      // Vẫn xóa phiên cục bộ nếu Gateway/Identity tạm thời không phản hồi
+    } finally {
+      clearSession();
+    }
+  }, []);
+
+  const user = session?.account || null;
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        user,
+        role: user?.role || null,
+        isAuthenticated: Boolean(session?.accessToken && user),
+        login,
+        register,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth phải được dùng bên trong AuthProvider');
+  return ctx;
+}
+
+export default AuthContext;
