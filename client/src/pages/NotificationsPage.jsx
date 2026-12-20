@@ -29,6 +29,7 @@ export default function NotificationsPage() {
     try {
       await api.markNotificationRead(id);
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      window.dispatchEvent(new Event('healthhub:refresh-badges'));
       showSuccess('Đã đánh dấu đã đọc.');
     } catch (err) {
       showError(err, 'Không cập nhật được trạng thái thông báo');
