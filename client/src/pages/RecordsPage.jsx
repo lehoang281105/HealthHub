@@ -1,5 +1,21 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  CheckmarkBadge01Icon,
+  Delete02Icon,
+  FileEditIcon,
+  MedicalFileIcon,
+  Medicine01Icon,
+  NoteEditIcon,
+  PlusSignIcon,
+  Search01Icon,
+  ViewIcon,
+} from '@hugeicons/core-free-icons';
+import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { GlassSlideToConfirm } from '@/components/liquid-glass/glass-slide-to-confirm';
+import { WhiteGlassButton } from '../components/FrostedControls';
 import { api, formatDateTimeVN } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
@@ -30,6 +46,7 @@ export default function RecordsPage({ mode = 'records' }) {
   const [editDiagnosis, setEditDiagnosis] = useState('');
   const [editPrescriptions, setEditPrescriptions] = useState([]);
   const [saving, setSaving] = useState(false);
+  const draftFormRef = useRef(null);
 
   // Bản đính chính (Addendum - BR08)
   const [addendumReason, setAddendumReason] = useState('');
@@ -123,37 +140,35 @@ export default function RecordsPage({ mode = 'records' }) {
     setEditPrescriptions((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleSaveDraft(e) {
-    e.preventDefault();
-    if (!activeRecord) return;
-    setSaving(true);
-    try {
-      const cleanedRx = editPrescriptions.filter((p) => p.name.trim());
-      const res = await api.updateRecord(activeRecord.id, {
-        symptoms: editSymptoms.trim(),
-        diagnosis: editDiagnosis.trim() || undefined,
-        prescriptions: cleanedRx,
-      });
-      setActiveRecord({ ...activeRecord, ...res.data });
-      showSuccess('Đã lưu cập nhật bản nháp hồ sơ.');
-      if (patientIdQuery) await loadRecords(patientIdQuery);
-    } catch (err) {
-      showError(err, 'Không lưu được bản nháp');
-    } finally {
-      setSaving(false);
+  async function runSaveDraft() {
+    if (!activeRecord) throw new Error('Chưa chọn hồ sơ.');
+    if (draftFormRef.current && !draftFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    const cleanedRx = editPrescriptions.filter((p) => p.name.trim());
+    const res = await api.updateRecord(activeRecord.id, {
+      symptoms: editSymptoms.trim(),
+      diagnosis: editDiagnosis.trim() || undefined,
+      prescriptions: cleanedRx,
+    });
+    setActiveRecord((prev) => ({ ...prev, ...res.data }));
+    showSuccess('Đã lưu cập nhật bản nháp hồ sơ.');
+    if (patientIdQuery) await loadRecords(patientIdQuery);
   }
 
-  async function handleFinalize() {
-    if (!activeRecord) return;
+  async function runFinalize() {
+    if (!activeRecord) throw new Error('Chưa chọn hồ sơ.');
     setSaving(true);
     try {
       const res = await api.finalizeRecord(activeRecord.id);
-      setActiveRecord({ ...activeRecord, ...res.data });
+      setActiveRecord((prev) => ({ ...prev, ...res.data }));
       showSuccess('Đã chốt hồ sơ khám (FINALIZED). Từ giờ hồ sơ gốc không thể sửa đè (BR08).');
       if (patientIdQuery) await loadRecords(patientIdQuery);
     } catch (err) {
       showError(err, 'Không thể chốt hồ sơ');
+      throw err;
     } finally {
       setSaving(false);
     }
@@ -216,10 +231,10 @@ export default function RecordsPage({ mode = 'records' }) {
 
       {/* Bác sĩ tạo hồ sơ khám nháp mới */}
       {!isAuditMode && role === 'DOCTOR' && (
-        <div className="card">
-          <h2 className="card-title">Tạo hồ sơ khám nháp (chỉ khi lịch IN_PROGRESS hoặc COMPLETED)</h2>
-          <form onSubmit={handleCreateDraft}>
-            <div className="grid-2">
+        <div className="panel-card">
+          <h2 className="panel-title">Tạo hồ sơ khám nháp (chỉ khi lịch IN_PROGRESS hoặc COMPLETED)</h2>
+          <form onSubmit={handleCreateDraft} className="flex flex-col gap-3.5">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               <FormField
                 label="Mã lịch hẹn (appointmentId)"
                 name="newApptId"
@@ -237,23 +252,33 @@ export default function RecordsPage({ mode = 'records' }) {
                 required
               />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={creating}>
-              {creating ? 'Đang tạo hồ sơ...' : 'Tạo bản nháp (DRAFT)'}
-            </button>
+            <div>
+              <GlassButton
+                type="submit"
+                size="md"
+                material="tinted"
+                className="bg-teal-700 text-white"
+                icon={<HugeiconsIcon icon={MedicalFileIcon} />}
+                iconPosition="start"
+                disabled={creating}
+              >
+                {creating ? 'Đang tạo hồ sơ...' : 'Tạo bản nháp (DRAFT)'}
+              </GlassButton>
+            </div>
           </form>
         </div>
       )}
 
       {/* Tra cứu danh sách hồ sơ theo patientId */}
       {!isAuditMode && (
-        <div className="card">
-          <h2 className="card-title">
+        <div className="panel-card">
+          <h2 className="panel-title">
             <span>{role === 'PATIENT' ? 'Lịch sử khám bệnh của tôi' : 'Tra cứu hồ sơ theo bệnh nhân'}</span>
           </h2>
 
           {role === 'DOCTOR' && (
             <form
-              className="filter-bar"
+              className="mb-4 flex flex-wrap items-end gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 loadRecords();
@@ -262,14 +287,25 @@ export default function RecordsPage({ mode = 'records' }) {
               <FormField
                 label="Mã bệnh nhân (patientId)"
                 name="patientIdQuery"
+                size="md"
                 value={patientIdQuery}
                 onChange={setPatientIdQuery}
                 placeholder="Nhập 24 ký tự hex của bệnh nhân"
+                start={<HugeiconsIcon icon={Search01Icon} />}
+                className="min-w-[240px] flex-1"
                 required
               />
-              <button type="submit" className="btn btn-primary" disabled={loadingList}>
+              <GlassButton
+                type="submit"
+                size="md"
+                material="tinted"
+                className="bg-teal-700 text-white"
+                icon={<HugeiconsIcon icon={Search01Icon} />}
+                iconPosition="start"
+                disabled={loadingList}
+              >
                 Tra cứu hồ sơ
-              </button>
+              </GlassButton>
             </form>
           )}
 
@@ -287,16 +323,19 @@ export default function RecordsPage({ mode = 'records' }) {
                 key: 'actions',
                 header: 'Chi tiết',
                 render: (r) => (
-                  <button
+                  <WhiteGlassButton
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    size="sm"
+                    className="text-slate-800"
+                    icon={<HugeiconsIcon icon={ViewIcon} />}
+                    iconPosition="start"
                     onClick={(e) => {
                       e.stopPropagation();
                       openRecord(r.id);
                     }}
                   >
                     Mở hồ sơ
-                  </button>
+                  </WhiteGlassButton>
                 ),
               },
             ]}
@@ -306,17 +345,20 @@ export default function RecordsPage({ mode = 'records' }) {
 
       {/* Chi tiết & Soạn thảo hồ sơ */}
       {activeRecord && (
-        <div className="card">
-          <div className="card-title">
-            <span>
-              Hồ sơ <span className="mono">{activeRecord.id}</span>
+        <div className="panel-card">
+          <div className="panel-title">
+            <span className="flex items-center gap-2">
+              <HugeiconsIcon icon={MedicalFileIcon} size={18} className="text-teal-700" />
+              <span>
+                Hồ sơ <span className="mono">{activeRecord.id}</span>
+              </span>
             </span>
             <StatusBadge status={activeRecord.status} />
           </div>
 
-          <div className="grid-2" style={{ fontSize: 13.5, marginBottom: 14, color: 'var(--text-muted)' }}>
+          <div className="mb-4 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 text-sm text-slate-600 sm:grid-cols-2">
             <div>
-              <strong>Mã lịch hẹn:</strong> <span className="mono">{activeRecord.appointmentId}</span>
+              <strong>Mã lịch hẹn:</strong> <span className="mono text-slate-900">{activeRecord.appointmentId}</span>
             </div>
             <div>
               <strong>Chốt lúc:</strong> {formatDateTimeVN(activeRecord.finalizedAt)}
@@ -324,10 +366,17 @@ export default function RecordsPage({ mode = 'records' }) {
           </div>
 
           {role === 'DOCTOR' && activeRecord.status === 'DRAFT' ? (
-            <form onSubmit={handleSaveDraft}>
-              <FormField label="Triệu chứng" name="editSymptoms" type="textarea" value={editSymptoms} onChange={setEditSymptoms} required />
+            <form ref={draftFormRef} onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-4">
               <FormField
-                label="Chẩn đoán (bắt buộc trước khi chốt hồ sơ)"
+                label="Triệu chứng"
+                name="editSymptoms"
+                type="textarea"
+                value={editSymptoms}
+                onChange={setEditSymptoms}
+                required
+              />
+              <FormField
+                label="Chẩn đoán (bắt buộc trước khi chốt hồ sơ — BR08)"
                 name="editDiagnosis"
                 type="textarea"
                 value={editDiagnosis}
@@ -335,100 +384,168 @@ export default function RecordsPage({ mode = 'records' }) {
                 placeholder="Nhập kết luận chẩn đoán..."
               />
 
-              <div style={{ marginBottom: 14 }}>
-                <div className="card-title" style={{ fontSize: 14, marginBottom: 8 }}>
-                  <span>Đơn thuốc</span>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={addPrescriptionRow}>
-                    + Thêm thuốc
-                  </button>
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                    <HugeiconsIcon icon={Medicine01Icon} size={17} className="text-teal-700" />
+                    <span>Đơn thuốc</span>
+                  </span>
+                  <WhiteGlassButton
+                    type="button"
+                    size="sm"
+                    className="text-slate-800"
+                    icon={<HugeiconsIcon icon={PlusSignIcon} />}
+                    iconPosition="start"
+                    onClick={addPrescriptionRow}
+                  >
+                    Thêm thuốc
+                  </WhiteGlassButton>
                 </div>
-                {editPrescriptions.map((rx, idx) => (
-                  <div key={idx} className="grid-3" style={{ alignItems: 'end', marginBottom: 8 }}>
-                    <FormField
-                      label="Tên thuốc"
-                      name={`rx-name-${idx}`}
-                      value={rx.name}
-                      onChange={(v) => updatePrescription(idx, 'name', v)}
-                      placeholder="Paracetamol 500mg"
-                    />
-                    <FormField
-                      label="Liều dùng"
-                      name={`rx-dosage-${idx}`}
-                      value={rx.dosage}
-                      onChange={(v) => updatePrescription(idx, 'dosage', v)}
-                      placeholder="1 viên × 3 lần/ngày"
-                    />
-                    <div className="btn-row" style={{ marginBottom: 12 }}>
-                      <div style={{ flex: 1 }}>
+
+                {editPrescriptions.length === 0 ? (
+                  <div className="py-3 text-center text-xs text-slate-500">
+                    Chưa có thuốc nào. Bấm &ldquo;Thêm thuốc&rdquo; để kê đơn.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {editPrescriptions.map((rx, idx) => (
+                      <div key={idx} className="grid grid-cols-1 items-end gap-2.5 md:grid-cols-[1fr_1fr_1fr_auto]">
+                        <FormField
+                          label="Tên thuốc"
+                          name={`rx-name-${idx}`}
+                          size="sm"
+                          value={rx.name}
+                          onChange={(v) => updatePrescription(idx, 'name', v)}
+                          placeholder="Paracetamol 500mg"
+                        />
+                        <FormField
+                          label="Liều dùng"
+                          name={`rx-dosage-${idx}`}
+                          size="sm"
+                          value={rx.dosage}
+                          onChange={(v) => updatePrescription(idx, 'dosage', v)}
+                          placeholder="1 viên × 3 lần/ngày"
+                        />
                         <FormField
                           label="Hướng dẫn"
                           name={`rx-ins-${idx}`}
+                          size="sm"
                           value={rx.instructions}
                           onChange={(v) => updatePrescription(idx, 'instructions', v)}
                           placeholder="Uống sau ăn"
                         />
+                        <GlassButton
+                          type="button"
+                          size="sm"
+                          material="tinted"
+                          className="bg-rose-600 text-white"
+                          aria-label="Xóa dòng thuốc"
+                          icon={<HugeiconsIcon icon={Delete02Icon} />}
+                          iconPosition="start"
+                          onClick={() => removePrescription(idx)}
+                        >
+                          Xóa
+                        </GlassButton>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        style={{ marginBottom: 12 }}
-                        onClick={() => removePrescription(idx)}
-                      >
-                        Xóa
-                      </button>
-                    </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
 
-              <div className="btn-row">
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Đang lưu...' : 'Lưu bản nháp'}
-                </button>
-                <button type="button" className="btn btn-warn" disabled={saving} onClick={handleFinalize}>
-                  Chốt hồ sơ (FINALIZED)
-                </button>
+              <div className="flex flex-col gap-4 border-t border-slate-200/80 pt-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <GlassActionButton
+                    size="md"
+                    material="tinted"
+                    className="bg-teal-700 text-white"
+                    icon={<HugeiconsIcon icon={FileEditIcon} />}
+                    pendingLabel="Đang lưu nháp"
+                    successLabel="Đã lưu nháp"
+                    errorLabel="Lưu lại"
+                    resetAfter={2000}
+                    onAction={runSaveDraft}
+                    onActionError={(err) => {
+                      if (!err?.isValidation) showError(err, 'Không lưu được bản nháp');
+                    }}
+                  >
+                    Lưu bản nháp
+                  </GlassActionButton>
+                  <span className="text-xs text-slate-500">
+                    Lưu nháp trước khi chốt để cập nhật chẩn đoán &amp; đơn thuốc mới nhất.
+                  </span>
+                </div>
+
+                {/* Hành động không thể hoàn tác: Chốt hồ sơ FINALIZED (BR08) dùng GlassSlideToConfirm */}
+                <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4">
+                  <div className="mb-2 text-xs font-semibold text-amber-900">
+                    Chốt hồ sơ chính thức (BR08) — Sau khi chốt không thể sửa đè bản gốc, chỉ được lập bản đính chính:
+                  </div>
+                  <div className="max-w-md">
+                    <GlassSlideToConfirm
+                      size="md"
+                      fillClassName="bg-amber-600 text-white"
+                      icon={<HugeiconsIcon icon={CheckmarkBadge01Icon} />}
+                      pendingLabel="Đang chốt hồ sơ..."
+                      successLabel="Đã chốt (FINALIZED)"
+                      errorLabel="Lỗi — Lưu chẩn đoán rồi trượt lại"
+                      disabled={saving}
+                      onConfirm={runFinalize}
+                    >
+                      Trượt để chốt hồ sơ (FINALIZED)
+                    </GlassSlideToConfirm>
+                  </div>
+                </div>
               </div>
             </form>
           ) : (
-            <div>
-              <p>
-                <strong>Triệu chứng:</strong> {activeRecord.symptoms || '—'}
-              </p>
-              <p>
-                <strong>Chẩn đoán:</strong> {activeRecord.diagnosis || '—'}
-              </p>
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                  <div className="mb-1 text-xs font-semibold text-slate-500 uppercase">Triệu chứng</div>
+                  <div className="text-slate-900">{activeRecord.symptoms || '—'}</div>
+                </div>
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                  <div className="mb-1 text-xs font-semibold text-slate-500 uppercase">Chẩn đoán</div>
+                  <div className="font-medium text-slate-900">{activeRecord.diagnosis || '—'}</div>
+                </div>
+              </div>
 
-              <h4 style={{ margin: '14px 0 8px' }}>Đơn thuốc</h4>
-              <DataTable
-                rows={activeRecord.prescriptions || []}
-                rowKey={(_r, i) => i}
-                emptyText="Không có đơn thuốc."
-                columns={[
-                  { key: 'name', header: 'Tên thuốc' },
-                  { key: 'dosage', header: 'Liều dùng' },
-                  { key: 'instructions', header: 'Hướng dẫn sử dụng' },
-                ]}
-              />
+              <div>
+                <h4 className="mb-2 text-sm font-bold text-slate-800">Đơn thuốc</h4>
+                <DataTable
+                  rows={activeRecord.prescriptions || []}
+                  rowKey={(_r, i) => i}
+                  emptyText="Không có đơn thuốc."
+                  columns={[
+                    { key: 'name', header: 'Tên thuốc' },
+                    { key: 'dosage', header: 'Liều dùng' },
+                    { key: 'instructions', header: 'Hướng dẫn sử dụng' },
+                  ]}
+                />
+              </div>
 
-              <h4 style={{ margin: '18px 0 8px' }}>Bản đính chính (Addenda)</h4>
-              <DataTable
-                rows={activeRecord.addenda || []}
-                rowKey={(a, i) => a.id || i}
-                emptyText="Chưa có bản đính chính nào."
-                columns={[
-                  { key: 'at', header: 'Thời điểm', render: (a) => formatDateTimeVN(a.at) },
-                  { key: 'reason', header: 'Lý do đính chính' },
-                  { key: 'content', header: 'Nội dung bổ sung' },
-                ]}
-              />
+              <div>
+                <h4 className="mb-2 text-sm font-bold text-slate-800">Bản đính chính (Addenda)</h4>
+                <DataTable
+                  rows={activeRecord.addenda || []}
+                  rowKey={(a, i) => a.id || i}
+                  emptyText="Chưa có bản đính chính nào."
+                  columns={[
+                    { key: 'at', header: 'Thời điểm', render: (a) => formatDateTimeVN(a.at) },
+                    { key: 'reason', header: 'Lý do đính chính' },
+                    { key: 'content', header: 'Nội dung bổ sung' },
+                  ]}
+                />
+              </div>
 
               {role === 'DOCTOR' && activeRecord.status === 'FINALIZED' && (
                 <form
                   onSubmit={handleAddAddendum}
-                  style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}
+                  className="mt-2 flex flex-col gap-3.5 border-t border-slate-200/80 pt-4"
                 >
-                  <h4 style={{ margin: '0 0 10px' }}>Lập bản đính chính (bản gốc giữ nguyên theo BR08)</h4>
+                  <h4 className="m-0 text-sm font-bold text-slate-800">
+                    Lập bản đính chính (bản gốc giữ nguyên theo BR08)
+                  </h4>
                   <FormField
                     label="Lý do đính chính"
                     name="addendumReason"
@@ -444,9 +561,19 @@ export default function RecordsPage({ mode = 'records' }) {
                     onChange={setAddendumContent}
                     required
                   />
-                  <button type="submit" className="btn btn-primary" disabled={saving}>
-                    {saving ? 'Đang lưu...' : 'Thêm bản đính chính'}
-                  </button>
+                  <div>
+                    <GlassButton
+                      type="submit"
+                      size="md"
+                      material="tinted"
+                      className="bg-teal-700 text-white"
+                      icon={<HugeiconsIcon icon={NoteEditIcon} />}
+                      iconPosition="start"
+                      disabled={saving}
+                    >
+                      {saving ? 'Đang lưu...' : 'Thêm bản đính chính'}
+                    </GlassButton>
+                  </div>
                 </form>
               )}
             </div>
@@ -456,10 +583,10 @@ export default function RecordsPage({ mode = 'records' }) {
 
       {/* ADMIN xem nhật ký truy cập hồ sơ (BR10) */}
       {isAuditMode && (
-        <div className="card">
-          <h2 className="card-title">Nhật ký truy cập hồ sơ y tế (BR10 — Access Logs)</h2>
+        <div className="panel-card">
+          <h2 className="panel-title">Nhật ký truy cập hồ sơ y tế (BR10 — Access Logs)</h2>
           <form
-            className="filter-bar"
+            className="mb-4 flex flex-wrap items-end gap-3"
             onSubmit={(e) => {
               e.preventDefault();
               loadAccessLogs();
@@ -468,14 +595,25 @@ export default function RecordsPage({ mode = 'records' }) {
             <FormField
               label="Mã hồ sơ khám (recordId)"
               name="logRecordId"
+              size="md"
               value={logRecordId}
               onChange={setLogRecordId}
               placeholder="Nhập 24 ký tự hex của hồ sơ khám"
+              start={<HugeiconsIcon icon={Search01Icon} />}
+              className="min-w-[260px] flex-1"
               required
             />
-            <button type="submit" className="btn btn-primary" disabled={loadingLogs}>
+            <GlassButton
+              type="submit"
+              size="md"
+              material="tinted"
+              className="bg-teal-700 text-white"
+              icon={<HugeiconsIcon icon={Search01Icon} />}
+              iconPosition="start"
+              disabled={loadingLogs}
+            >
               Xem nhật ký truy cập
-            </button>
+            </GlassButton>
           </form>
 
           <DataTable
