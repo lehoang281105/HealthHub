@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, formatDateTimeVN, formatTimeVN } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
@@ -14,6 +14,7 @@ export default function AppointmentsPage() {
 
   const [appointments, setAppointments] = useState([]);
   const [doctorMap, setDoctorMap] = useState({});
+  const [patientMap, setPatientMap] = useState({});
   const [loading, setLoading] = useState(true);
 
   const [statusFilter, setStatusFilter] = useState('');
@@ -36,7 +37,20 @@ export default function AppointmentsPage() {
         setDoctorMap(map);
       })
       .catch(() => {});
-  }, []);
+
+    if (role === 'RECEPTIONIST' || role === 'ADMIN') {
+      api
+        .listPatients('')
+        .then((res) => {
+          const pMap = {};
+          for (const p of res.data || []) {
+            pMap[p.id] = p.phone ? `${p.fullName} (${p.phone})` : p.fullName;
+          }
+          setPatientMap(pMap);
+        })
+        .catch(() => {});
+    }
+  }, [role]);
 
   const loadAppointments = useCallback(async () => {
     setLoading(true);
@@ -47,6 +61,7 @@ export default function AppointmentsPage() {
         needsAction: needsActionOnly ? 'true' : undefined,
       });
       setAppointments(res.data || []);
+      window.dispatchEvent(new Event('healthhub:refresh-badges'));
     } catch (err) {
       showError(err, 'Không tải được danh sách lịch hẹn');
     } finally {
@@ -110,6 +125,24 @@ export default function AppointmentsPage() {
     }
   }
 
+  const pageTitle =
+    role === 'PATIENT'
+      ? 'Lịch hẹn của tôi'
+      : role === 'DOCTOR'
+        ? 'Ca khám của tôi'
+        : role === 'RECEPTIONIST'
+          ? 'Tiếp nhận & Điều phối lịch hẹn'
+          : 'Toàn bộ lịch hẹn hệ thống';
+
+  const pageSubtitle =
+    role === 'PATIENT'
+      ? 'Theo dõi trạng thái lịch khám và chủ động hủy lịch khi cần (trước giờ khám ≥ 2 tiếng)'
+      : role === 'DOCTOR'
+        ? 'Các ca khám được phân công cho bạn: bắt đầu khám, lập hồ sơ bệnh án và hoàn tất ca khám'
+        : role === 'RECEPTIONIST'
+          ? 'Tiếp nhận bệnh nhân đến khám (CHECKED_IN) và xử lý các lịch bị ảnh hưởng khi bác sĩ nghỉ đột xuất'
+          : 'Giám sát trạng thái và lịch sử chuyển đổi của toàn bộ lịch hẹn';
+
   const columns = [
     {
       key: 'startAt',
@@ -121,17 +154,21 @@ export default function AppointmentsPage() {
         </div>
       ),
     },
-    {
-      key: 'doctorId',
-      header: 'Bác sĩ',
-      render: (row) => doctorMap[row.doctorId] || <span className="mono">{row.doctorId}</span>,
-    },
+    ...(role !== 'DOCTOR'
+      ? [
+          {
+            key: 'doctorId',
+            header: 'Bác sĩ',
+            render: (row) => doctorMap[row.doctorId] || <span className="mono">{row.doctorId}</span>,
+          },
+        ]
+      : []),
     ...(role !== 'PATIENT'
       ? [
           {
             key: 'patientId',
-            header: 'Mã bệnh nhân',
-            render: (row) => <span className="mono">{row.patientId}</span>,
+            header: 'Bệnh nhân',
+            render: (row) => patientMap[row.patientId] || <span className="mono">{row.patientId}</span>,
           },
         ]
       : []),
@@ -141,7 +178,7 @@ export default function AppointmentsPage() {
       render: (row) => (
         <div className="btn-row" style={{ gap: 6 }}>
           <StatusBadge status={row.status} />
-          {row.needsAction && <StatusBadge status="NEEDS_ACTION" label="Bác sĩ nghỉ — Cần xử lý" tone="danger" />}
+          {row.needsAction && <StatusBadge status="NEEDS_ACTION" label="BS nghỉ — Cần xử lý" tone="danger" />}
         </div>
       ),
     },
@@ -155,10 +192,6 @@ export default function AppointmentsPage() {
       header: 'Thao tác',
       render: (row) => (
         <div className="btn-row" onClick={(e) => e.stopPropagation()}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDetail(row.id)}>
-            Chi tiết
-          </button>
-
           {role === 'RECEPTIONIST' && row.status === 'CONFIRMED' && (
             <button
               type="button"
@@ -181,24 +214,24 @@ export default function AppointmentsPage() {
             </button>
           )}
 
-          {role === 'DOCTOR' && row.status === 'IN_PROGRESS' && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={submitting}
-              onClick={() => runStateAction(row.id, 'Hoàn tất khám (COMPLETED)', api.completeAppointment)}
-            >
-              Hoàn tất
-            </button>
-          )}
-
           {role === 'DOCTOR' && (row.status === 'IN_PROGRESS' || row.status === 'COMPLETED') && (
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-primary btn-sm"
               onClick={() => navigate(`/records?appointmentId=${row.id}&patientId=${row.patientId}`)}
             >
-              Hồ sơ khám
+              {row.status === 'IN_PROGRESS' ? 'Lập / Mở hồ sơ' : 'Xem hồ sơ'}
+            </button>
+          )}
+
+          {role === 'DOCTOR' && row.status === 'IN_PROGRESS' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={submitting}
+              onClick={() => runStateAction(row.id, 'Hoàn tất khám (COMPLETED)', api.completeAppointment)}
+            >
+              Hoàn tất ca
             </button>
           )}
 
@@ -215,6 +248,10 @@ export default function AppointmentsPage() {
               {role === 'RECEPTIONIST' ? 'Hủy hộ' : 'Hủy lịch'}
             </button>
           )}
+
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDetail(row.id)}>
+            Chi tiết
+          </button>
         </div>
       ),
     },
@@ -224,12 +261,19 @@ export default function AppointmentsPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Quản lý lịch hẹn</h1>
-          <p className="page-subtitle">Theo dõi vòng đời lịch khám, lịch sử trạng thái và xử lý sự cố</p>
+          <h1 className="page-title">{pageTitle}</h1>
+          <p className="page-subtitle">{pageSubtitle}</p>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={loadAppointments} disabled={loading}>
-          Làm mới
-        </button>
+        <div className="btn-row">
+          {(role === 'PATIENT' || role === 'RECEPTIONIST') && (
+            <Link className="btn btn-primary" to="/book">
+              {role === 'RECEPTIONIST' ? '+ Đặt lịch hộ' : '+ Đặt lịch mới'}
+            </Link>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={loadAppointments} disabled={loading}>
+            Làm mới
+          </button>
+        </div>
       </div>
 
       <div className="card">
@@ -242,35 +286,38 @@ export default function AppointmentsPage() {
             onChange={setStatusFilter}
             options={[
               { value: '', label: '-- Tất cả trạng thái --' },
-              { value: 'PENDING', label: 'PENDING (Đang đối soát)' },
               { value: 'CONFIRMED', label: 'CONFIRMED (Đã xác nhận)' },
               { value: 'CHECKED_IN', label: 'CHECKED_IN (Đã tiếp nhận)' },
               { value: 'IN_PROGRESS', label: 'IN_PROGRESS (Đang khám)' },
               { value: 'COMPLETED', label: 'COMPLETED (Hoàn tất)' },
+              { value: 'PENDING', label: 'PENDING (Đang đối soát)' },
               { value: 'CANCELLING', label: 'CANCELLING (Đang hủy)' },
               { value: 'CANCELLED', label: 'CANCELLED (Đã hủy)' },
               { value: 'FAILED', label: 'FAILED (Thất bại)' },
               { value: 'NO_SHOW', label: 'NO_SHOW (Vắng mặt)' },
             ]}
           />
-          <FormField label="Lọc theo ngày (VN)" name="dateFilter" type="date" value={dateFilter} onChange={setDateFilter} />
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 13.5,
-              paddingBottom: 10,
-              cursor: 'pointer',
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={needsActionOnly}
-              onChange={(e) => setNeedsActionOnly(e.target.checked)}
-            />
-            <span>Chỉ lịch bị ảnh hưởng bởi bác sĩ nghỉ (needsAction)</span>
-          </label>
+          <FormField label="Ngày khám (VN)" name="dateFilter" type="date" value={dateFilter} onChange={setDateFilter} />
+
+          {role !== 'PATIENT' && (
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13.5,
+                paddingBottom: 10,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={needsActionOnly}
+                onChange={(e) => setNeedsActionOnly(e.target.checked)}
+              />
+              <span>Chỉ lịch cần xử lý do bác sĩ nghỉ (needsAction)</span>
+            </label>
+          )}
         </div>
 
         <DataTable
@@ -320,7 +367,7 @@ export default function AppointmentsPage() {
 
                 {detail.needsAction && (
                   <div className="banner banner-danger">
-                    Lịch hẹn này bị ảnh hưởng bởi lịch nghỉ đột xuất của bác sĩ — cần lễ tân liên hệ bệnh nhân hoặc hủy/đặt lại.
+                    Lịch hẹn này bị ảnh hưởng bởi lịch nghỉ đột xuất của bác sĩ — cần hủy hoặc sắp xếp lịch khám khác.
                   </div>
                 )}
 
@@ -368,7 +415,7 @@ export default function AppointmentsPage() {
                 required={role === 'RECEPTIONIST'}
                 placeholder={
                   role === 'RECEPTIONIST'
-                    ? 'Ví dụ: Bệnh nhân báo đổi kế hoạch / Bác sĩ nghỉ đột xuất'
+                    ? 'Ví dụ: Bác sĩ nghỉ đột xuất / Bệnh nhân báo đổi lịch'
                     : 'Không bắt buộc đối với bệnh nhân'
                 }
               />

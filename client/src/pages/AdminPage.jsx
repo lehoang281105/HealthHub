@@ -1,21 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, formatDateTimeVN } from '../api';
-import { useAuth } from '../auth/AuthContext';
+import { ROLE_LABELS, useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
 import FormField from '../components/FormField';
 import StatusBadge from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 
-export default function AdminPage() {
+export default function AdminPage({ section = 'account' }) {
   const { user, role } = useAuth();
   const { showSuccess, showError } = useToast();
-
-  const [activeTab, setActiveTab] = useState(() => {
-    if (role === 'ADMIN') return 'catalog';
-    if (role === 'RECEPTIONIST') return 'patients';
-    if (role === 'PATIENT') return 'profile';
-    return 'password';
-  });
+  const navigate = useNavigate();
 
   // ===== ADMIN: Chuyên khoa & Bác sĩ =====
   const [specialties, setSpecialties] = useState([]);
@@ -68,13 +63,13 @@ export default function AdminPage() {
       const [sRes, dRes] = await Promise.all([api.listSpecialties(), api.listDoctors()]);
       setSpecialties(sRes.data || []);
       setDoctors(dRes.data || []);
-      if ((sRes.data || []).length > 0 && !newDocSpecId) {
-        setNewDocSpecId(sRes.data[0].id);
+      if ((sRes.data || []).length > 0) {
+        setNewDocSpecId((prev) => prev || sRes.data[0].id);
       }
     } catch (err) {
       showError(err, 'Không tải được danh mục chuyên khoa/bác sĩ');
     }
-  }, [newDocSpecId, showError]);
+  }, [showError]);
 
   const loadPatients = useCallback(
     async (kw = '') => {
@@ -108,15 +103,14 @@ export default function AdminPage() {
   }, [showError]);
 
   useEffect(() => {
-    if (role === 'ADMIN') {
+    if ((section === 'catalog' || section === 'accounts') && role === 'ADMIN') {
       loadCatalog();
+    } else if (section === 'patients' && (role === 'ADMIN' || role === 'RECEPTIONIST')) {
       loadPatients('');
-    } else if (role === 'RECEPTIONIST') {
-      loadPatients('');
-    } else if (role === 'PATIENT') {
+    } else if (section === 'account' && role === 'PATIENT') {
       loadMyProfile();
     }
-  }, [role, loadCatalog, loadPatients, loadMyProfile]);
+  }, [section, role, loadCatalog, loadPatients, loadMyProfile]);
 
   async function handleCreateSpecialty(e) {
     e.preventDefault();
@@ -225,7 +219,7 @@ export default function AdminPage() {
       await api.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
-      showSuccess('Đã đổi mật khẩu thành công (các refresh token cũ đã được thu hồi).');
+      showSuccess('Đã đổi mật khẩu thành công.');
     } catch (err) {
       showError(err, 'Đổi mật khẩu thất bại');
     }
@@ -233,74 +227,23 @@ export default function AdminPage() {
 
   const specNameById = Object.fromEntries(specialties.map((s) => [s.id, s.name]));
 
-  return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">
-            {role === 'ADMIN'
-              ? 'Quản trị hệ thống'
-              : role === 'RECEPTIONIST'
-                ? 'Quản lý bệnh nhân'
-                : 'Hồ sơ & Tài khoản'}
-          </h1>
-          <p className="page-subtitle">
-            Tài khoản hiện tại: <strong>{user?.email}</strong> — <StatusBadge status={role} />
-          </p>
+  // ===== 1. Màn hình Chuyên khoa & Bác sĩ (ADMIN) =====
+  if (section === 'catalog') {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Chuyên khoa & Bác sĩ</h1>
+            <p className="page-subtitle">Quản lý danh mục chuyên khoa và đội ngũ bác sĩ phòng khám</p>
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={loadCatalog}>
+            Làm mới
+          </button>
         </div>
-      </div>
 
-      <div className="tabs">
-        {role === 'ADMIN' && (
-          <>
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === 'catalog' ? 'active' : ''}`}
-              onClick={() => setActiveTab('catalog')}
-            >
-              Chuyên khoa & Bác sĩ
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === 'accounts' ? 'active' : ''}`}
-              onClick={() => setActiveTab('accounts')}
-            >
-              Tài khoản nhân viên
-            </button>
-          </>
-        )}
-        {(role === 'ADMIN' || role === 'RECEPTIONIST') && (
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'patients' ? 'active' : ''}`}
-            onClick={() => setActiveTab('patients')}
-          >
-            Bệnh nhân
-          </button>
-        )}
-        {role === 'PATIENT' && (
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
-            onClick={() => setActiveTab('profile')}
-          >
-            Hồ sơ hành chính
-          </button>
-        )}
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'password' ? 'active' : ''}`}
-          onClick={() => setActiveTab('password')}
-        >
-          Đổi mật khẩu
-        </button>
-      </div>
-
-      {/* TAB: Chuyên khoa & Bác sĩ (ADMIN) */}
-      {activeTab === 'catalog' && role === 'ADMIN' && (
         <div className="grid-2">
           <div className="card">
-            <h2 className="card-title">Chuyên khoa</h2>
+            <h2 className="card-title">Danh mục chuyên khoa</h2>
             <form onSubmit={handleCreateSpecialty} className="filter-bar">
               <FormField
                 label="Tên chuyên khoa"
@@ -324,7 +267,7 @@ export default function AdminPage() {
           </div>
 
           <div className="card">
-            <h2 className="card-title">Bác sĩ</h2>
+            <h2 className="card-title">Đội ngũ bác sĩ</h2>
             <form onSubmit={handleCreateDoctor}>
               <FormField
                 label="Họ tên bác sĩ"
@@ -360,16 +303,27 @@ export default function AdminPage() {
             </div>
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* TAB: Tài khoản nhân viên (ADMIN) */}
-      {activeTab === 'accounts' && role === 'ADMIN' && (
+  // ===== 2. Màn hình Tài khoản nhân viên (ADMIN) =====
+  if (section === 'accounts') {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Tài khoản nhân viên</h1>
+            <p className="page-subtitle">Cấp tài khoản cho Bác sĩ, Lễ tân, Quản trị viên và khóa/mở quyền đăng nhập</p>
+          </div>
+        </div>
+
         <div className="grid-2">
           <div className="card">
-            <h2 className="card-title">Cấp tài khoản nhân viên</h2>
+            <h2 className="card-title">Cấp tài khoản nhân viên mới</h2>
             <form onSubmit={handleCreateAccount}>
               <FormField
-                label="Email"
+                label="Email đăng nhập"
                 name="accEmail"
                 type="email"
                 value={accForm.email}
@@ -377,7 +331,7 @@ export default function AdminPage() {
                 required
               />
               <FormField
-                label="Mật khẩu"
+                label="Mật khẩu khởi tạo"
                 name="accPassword"
                 type="password"
                 value={accForm.password}
@@ -399,7 +353,7 @@ export default function AdminPage() {
               />
               {accForm.role === 'DOCTOR' && (
                 <FormField
-                  label="Gắn với bác sĩ (doctorId — bắt buộc)"
+                  label="Gắn với hồ sơ bác sĩ (doctorId — bắt buộc)"
                   name="accDoctorId"
                   type="select"
                   value={accForm.doctorId}
@@ -412,7 +366,7 @@ export default function AdminPage() {
                 />
               )}
               <FormField
-                label="Họ tên"
+                label="Họ tên nhân viên"
                 name="accName"
                 value={accForm.fullName}
                 onChange={(v) => setAccForm((p) => ({ ...p, fullName: v }))}
@@ -436,7 +390,7 @@ export default function AdminPage() {
                 name="statusAccId"
                 value={statusAccId}
                 onChange={setStatusAccId}
-                placeholder="24 ký tự hex"
+                placeholder="Nhập 24 ký tự hex"
                 required
               />
               <FormField
@@ -483,182 +437,232 @@ export default function AdminPage() {
             )}
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* TAB: Quản lý bệnh nhân (RECEPTIONIST / ADMIN) */}
-      {activeTab === 'patients' && (role === 'ADMIN' || role === 'RECEPTIONIST') && (
-        <div>
-          {role === 'RECEPTIONIST' && (
-            <div className="card">
-              <h2 className="card-title">Tạo hồ sơ cho bệnh nhân vãng lai (chưa có tài khoản)</h2>
-              <form onSubmit={handleCreateWalkIn}>
-                <div className="grid-3">
-                  <FormField
-                    label="Họ và tên"
-                    name="wiName"
-                    value={walkIn.fullName}
-                    onChange={(v) => setWalkIn((p) => ({ ...p, fullName: v }))}
-                    required
-                  />
-                  <FormField
-                    label="Số điện thoại"
-                    name="wiPhone"
-                    value={walkIn.phone}
-                    onChange={(v) => setWalkIn((p) => ({ ...p, phone: v }))}
-                    placeholder="0912345678"
-                    required
-                  />
-                  <FormField
-                    label="Ngày sinh"
-                    name="wiDob"
-                    type="date"
-                    value={walkIn.dateOfBirth}
-                    onChange={(v) => setWalkIn((p) => ({ ...p, dateOfBirth: v }))}
-                  />
-                </div>
-                <div className="grid-2">
-                  <FormField
-                    label="Giới tính"
-                    name="wiGender"
-                    type="select"
-                    value={walkIn.gender}
-                    onChange={(v) => setWalkIn((p) => ({ ...p, gender: v }))}
-                    options={[
-                      { value: '', label: '-- Không bắt buộc --' },
-                      { value: 'MALE', label: 'Nam' },
-                      { value: 'FEMALE', label: 'Nữ' },
-                      { value: 'OTHER', label: 'Khác' },
-                    ]}
-                  />
-                  <FormField
-                    label="Địa chỉ"
-                    name="wiAddr"
-                    value={walkIn.address}
-                    onChange={(v) => setWalkIn((p) => ({ ...p, address: v }))}
-                  />
-                </div>
-                <button type="submit" className="btn btn-primary">
-                  Tạo hồ sơ bệnh nhân
-                </button>
-              </form>
-            </div>
-          )}
-
-          <div className="card">
-            <h2 className="card-title">Danh sách bệnh nhân</h2>
-            <form
-              className="filter-bar"
-              onSubmit={(e) => {
-                e.preventDefault();
-                loadPatients(patientKeyword);
-              }}
-            >
-              <FormField
-                label="Tìm theo tên hoặc SĐT"
-                name="patientKeyword"
-                value={patientKeyword}
-                onChange={setPatientKeyword}
-                placeholder="Nhập từ khóa..."
-              />
-              <button type="submit" className="btn btn-primary" disabled={loadingPatients}>
-                Tìm kiếm
-              </button>
-            </form>
-
-            <DataTable
-              loading={loadingPatients}
-              rows={patients}
-              columns={[
-                { key: 'fullName', header: 'Họ và tên' },
-                { key: 'phone', header: 'Số điện thoại' },
-                { key: 'dateOfBirth', header: 'Ngày sinh', render: (p) => p.dateOfBirth || '—' },
-                { key: 'status', header: 'Trạng thái', render: (p) => <StatusBadge status={p.status} /> },
-                { key: 'createdAt', header: 'Ngày tạo', render: (p) => formatDateTimeVN(p.createdAt) },
-                ...(role === 'ADMIN'
-                  ? [
-                      {
-                        key: 'actions',
-                        header: 'Thao tác',
-                        render: (p) => (
-                          <button
-                            type="button"
-                            className={`btn btn-sm ${p.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'}`}
-                            onClick={() => handleTogglePatientStatus(p)}
-                          >
-                            {p.status === 'ACTIVE' ? 'Khóa (BR01)' : 'Mở khóa'}
-                          </button>
-                        ),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
+  // ===== 3. Màn hình Quản lý bệnh nhân (RECEPTIONIST / ADMIN) =====
+  if (section === 'patients') {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Quản lý bệnh nhân</h1>
+            <p className="page-subtitle">
+              {role === 'RECEPTIONIST'
+                ? 'Tra cứu thông tin hành chính, tạo hồ sơ bệnh nhân vãng lai và chuyển nhanh sang đặt lịch hộ'
+                : 'Tra cứu danh sách bệnh nhân và khóa/mở quyền đặt lịch (BR01)'}
+            </p>
           </div>
+          <button type="button" className="btn btn-secondary" onClick={() => loadPatients(patientKeyword)}>
+            Làm mới
+          </button>
         </div>
-      )}
 
-      {/* TAB: Hồ sơ cá nhân (PATIENT) */}
-      {activeTab === 'profile' && role === 'PATIENT' && (
-        <div className="card" style={{ maxWidth: 620 }}>
-          <h2 className="card-title">Hồ sơ hành chính của tôi</h2>
-          {!myProfile ? (
-            <div className="empty-state">Đang tải hồ sơ...</div>
-          ) : (
-            <form onSubmit={handleUpdateMyProfile}>
-              <FormField
-                label="Họ và tên"
-                name="myName"
-                value={profileForm.fullName}
-                onChange={(v) => setProfileForm((p) => ({ ...p, fullName: v }))}
-                required
-              />
-              <FormField
-                label="Số điện thoại"
-                name="myPhone"
-                value={profileForm.phone}
-                onChange={(v) => setProfileForm((p) => ({ ...p, phone: v }))}
-                required
-              />
-              <div className="grid-2">
+        {role === 'RECEPTIONIST' && (
+          <div className="card">
+            <h2 className="card-title">Tiếp nhận bệnh nhân vãng lai mới (chưa có tài khoản)</h2>
+            <form onSubmit={handleCreateWalkIn}>
+              <div className="grid-3">
                 <FormField
-                  label="Ngày sinh"
-                  name="myDob"
-                  type="date"
-                  value={profileForm.dateOfBirth}
-                  onChange={(v) => setProfileForm((p) => ({ ...p, dateOfBirth: v }))}
+                  label="Họ và tên"
+                  name="wiName"
+                  value={walkIn.fullName}
+                  onChange={(v) => setWalkIn((p) => ({ ...p, fullName: v }))}
+                  required
                 />
                 <FormField
+                  label="Số điện thoại"
+                  name="wiPhone"
+                  value={walkIn.phone}
+                  onChange={(v) => setWalkIn((p) => ({ ...p, phone: v }))}
+                  placeholder="0912345678"
+                  required
+                />
+                <FormField
+                  label="Ngày sinh"
+                  name="wiDob"
+                  type="date"
+                  value={walkIn.dateOfBirth}
+                  onChange={(v) => setWalkIn((p) => ({ ...p, dateOfBirth: v }))}
+                />
+              </div>
+              <div className="grid-2">
+                <FormField
                   label="Giới tính"
-                  name="myGender"
+                  name="wiGender"
                   type="select"
-                  value={profileForm.gender}
-                  onChange={(v) => setProfileForm((p) => ({ ...p, gender: v }))}
+                  value={walkIn.gender}
+                  onChange={(v) => setWalkIn((p) => ({ ...p, gender: v }))}
                   options={[
-                    { value: '', label: '-- Không chọn --' },
+                    { value: '', label: '-- Không bắt buộc --' },
                     { value: 'MALE', label: 'Nam' },
                     { value: 'FEMALE', label: 'Nữ' },
                     { value: 'OTHER', label: 'Khác' },
                   ]}
                 />
+                <FormField
+                  label="Địa chỉ"
+                  name="wiAddr"
+                  value={walkIn.address}
+                  onChange={(v) => setWalkIn((p) => ({ ...p, address: v }))}
+                />
               </div>
-              <FormField
-                label="Địa chỉ"
-                name="myAddr"
-                value={profileForm.address}
-                onChange={(v) => setProfileForm((p) => ({ ...p, address: v }))}
-              />
               <button type="submit" className="btn btn-primary">
-                Lưu thay đổi
+                Tạo hồ sơ bệnh nhân
               </button>
             </form>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* TAB: Đổi mật khẩu */}
-      {activeTab === 'password' && (
-        <div className="card" style={{ maxWidth: 480 }}>
-          <h2 className="card-title">Đổi mật khẩu</h2>
+        <div className="card">
+          <h2 className="card-title">Danh sách bệnh nhân</h2>
+          <form
+            className="filter-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              loadPatients(patientKeyword);
+            }}
+          >
+            <FormField
+              label="Tìm theo tên hoặc SĐT"
+              name="patientKeyword"
+              value={patientKeyword}
+              onChange={setPatientKeyword}
+              placeholder="Nhập tên hoặc số điện thoại..."
+            />
+            <button type="submit" className="btn btn-primary" disabled={loadingPatients}>
+              Tìm kiếm
+            </button>
+          </form>
+
+          <DataTable
+            loading={loadingPatients}
+            rows={patients}
+            columns={[
+              { key: 'fullName', header: 'Họ và tên' },
+              { key: 'phone', header: 'Số điện thoại' },
+              { key: 'dateOfBirth', header: 'Ngày sinh', render: (p) => p.dateOfBirth || '—' },
+              { key: 'status', header: 'Trạng thái', render: (p) => <StatusBadge status={p.status} /> },
+              { key: 'id', header: 'Mã bệnh nhân', render: (p) => <span className="mono">{p.id}</span> },
+              ...(role === 'RECEPTIONIST'
+                ? [
+                    {
+                      key: 'book',
+                      header: 'Thao tác',
+                      render: (p) => (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={p.status !== 'ACTIVE'}
+                          onClick={() =>
+                            navigate(
+                              `/book?patientId=${encodeURIComponent(p.id)}&patientName=${encodeURIComponent(p.fullName)}&patientPhone=${encodeURIComponent(p.phone || '')}`
+                            )
+                          }
+                        >
+                          Đặt lịch hộ →
+                        </button>
+                      ),
+                    },
+                  ]
+                : []),
+              ...(role === 'ADMIN'
+                ? [
+                    {
+                      key: 'actions',
+                      header: 'Thao tác',
+                      render: (p) => (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${p.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'}`}
+                          onClick={() => handleTogglePatientStatus(p)}
+                        >
+                          {p.status === 'ACTIVE' ? 'Khóa (BR01)' : 'Mở khóa'}
+                        </button>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // ===== 4. Màn hình Tài khoản cá nhân / Đổi mật khẩu =====
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">{role === 'PATIENT' ? 'Tài khoản cá nhân' : 'Đổi mật khẩu'}</h1>
+          <p className="page-subtitle">
+            Đang đăng nhập: <strong>{user?.email}</strong> ({ROLE_LABELS[role] || role})
+          </p>
+        </div>
+      </div>
+
+      <div className={role === 'PATIENT' ? 'grid-2' : undefined}>
+        {role === 'PATIENT' && (
+          <div className="card">
+            <h2 className="card-title">Hồ sơ hành chính của tôi</h2>
+            {!myProfile ? (
+              <div className="empty-state">Đang tải hồ sơ...</div>
+            ) : (
+              <form onSubmit={handleUpdateMyProfile}>
+                <FormField
+                  label="Họ và tên"
+                  name="myName"
+                  value={profileForm.fullName}
+                  onChange={(v) => setProfileForm((p) => ({ ...p, fullName: v }))}
+                  required
+                />
+                <FormField
+                  label="Số điện thoại"
+                  name="myPhone"
+                  value={profileForm.phone}
+                  onChange={(v) => setProfileForm((p) => ({ ...p, phone: v }))}
+                  required
+                />
+                <div className="grid-2">
+                  <FormField
+                    label="Ngày sinh"
+                    name="myDob"
+                    type="date"
+                    value={profileForm.dateOfBirth}
+                    onChange={(v) => setProfileForm((p) => ({ ...p, dateOfBirth: v }))}
+                  />
+                  <FormField
+                    label="Giới tính"
+                    name="myGender"
+                    type="select"
+                    value={profileForm.gender}
+                    onChange={(v) => setProfileForm((p) => ({ ...p, gender: v }))}
+                    options={[
+                      { value: '', label: '-- Không chọn --' },
+                      { value: 'MALE', label: 'Nam' },
+                      { value: 'FEMALE', label: 'Nữ' },
+                      { value: 'OTHER', label: 'Khác' },
+                    ]}
+                  />
+                </div>
+                <FormField
+                  label="Địa chỉ"
+                  name="myAddr"
+                  value={profileForm.address}
+                  onChange={(v) => setProfileForm((p) => ({ ...p, address: v }))}
+                />
+                <button type="submit" className="btn btn-primary">
+                  Lưu thông tin
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        <div className="card" style={role !== 'PATIENT' ? { maxWidth: 480 } : undefined}>
+          <h2 className="card-title">Đổi mật khẩu đăng nhập</h2>
           <form onSubmit={handleChangePassword}>
             <FormField
               label="Mật khẩu hiện tại"
@@ -682,7 +686,7 @@ export default function AdminPage() {
             </button>
           </form>
         </div>
-      )}
+      </div>
     </div>
   );
 }

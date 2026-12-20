@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import FormField from '../components/FormField';
 import { useToast } from '../components/Toast';
-import { defaultRouteForRole, useAuth } from './AuthContext';
+import { defaultRouteForRole, ROLE_LABELS, useAuth } from './AuthContext';
+
+const DEMO_ACCOUNTS = [
+  { label: 'Bệnh nhân — Hoàng Minh Tuấn', email: 'patient1@healthhub.vn', password: 'Patient1234' },
+  { label: 'Lễ tân — Phạm Thu Hà', email: 'receptionist@healthhub.vn', password: 'Recep1234' },
+  { label: 'BS. Nguyễn Văn An (Nội khoa)', email: 'doctor1@healthhub.vn', password: 'Doctor1234' },
+  { label: 'Quản trị viên (Admin)', email: 'admin@healthhub.vn', password: 'Admin1234' },
+];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -21,9 +28,9 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const account = await login(email.trim(), password);
-      showSuccess(`Xin chào ${account.email} (${account.role})`, 'Đăng nhập thành công');
-      const target = location.state?.from || defaultRouteForRole(account.role);
-      navigate(target, { replace: true });
+      const roleTitle = ROLE_LABELS[account.role] || account.role;
+      showSuccess(`Xin chào ${account.email} (${roleTitle})`, 'Đăng nhập thành công');
+      navigate(defaultRouteForRole(account.role), { replace: true });
     } catch (err) {
       if (err.code === 'ACCOUNT_NOT_READY') {
         setAlert({
@@ -44,6 +51,12 @@ export default function LoginPage() {
     }
   }
 
+  function fillDemo(acc) {
+    setAlert(null);
+    setEmail(acc.email);
+    setPassword(acc.password);
+  }
+
   return (
     <div className="auth-page">
       <div className="auth-card">
@@ -53,7 +66,7 @@ export default function LoginPage() {
             <span>HealthHub Clinic</span>
           </div>
           <h1>Đăng nhập hệ thống</h1>
-          <p>Đặt lịch khám và quản lý hồ sơ y tế (Microservices)</p>
+          <p>Hệ thống đặt lịch khám và quản lý hồ sơ y tế</p>
         </div>
 
         {alert && (
@@ -88,7 +101,24 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13.5, color: 'var(--text-muted)' }}>
+        <div className="demo-box">
+          <div className="demo-box-title">Điền nhanh tài khoản mẫu (sau khi chạy seed):</div>
+          <div className="demo-grid">
+            {DEMO_ACCOUNTS.map((acc) => (
+              <button
+                key={acc.email}
+                type="button"
+                className="demo-chip"
+                onClick={() => fillDemo(acc)}
+              >
+                <strong>{acc.label}</strong>
+                <span>{acc.email}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ marginTop: 16, textAlign: 'center', fontSize: 13.5, color: 'var(--text-muted)' }}>
           Bệnh nhân mới chưa có tài khoản? <Link to="/register">Đăng ký ngay</Link>
         </div>
       </div>

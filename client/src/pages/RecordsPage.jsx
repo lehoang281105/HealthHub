@@ -7,10 +7,11 @@ import FormField from '../components/FormField';
 import StatusBadge from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 
-export default function RecordsPage() {
+export default function RecordsPage({ mode = 'records' }) {
   const { user, role } = useAuth();
   const { showSuccess, showError } = useToast();
   const [searchParams] = useSearchParams();
+  const isAuditMode = mode === 'audit' || role === 'ADMIN';
 
   const [patientIdQuery, setPatientIdQuery] = useState(
     () => searchParams.get('patientId') || (role === 'PATIENT' ? user?.subjectId || '' : '')
@@ -39,47 +40,54 @@ export default function RecordsPage() {
   const [accessLogs, setAccessLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
 
+  const openRecord = useCallback(
+    async (id) => {
+      try {
+        const res = await api.getRecord(id);
+        const rec = res.data;
+        setActiveRecord(rec);
+        setEditSymptoms(rec.symptoms || '');
+        setEditDiagnosis(rec.diagnosis || '');
+        setEditPrescriptions(Array.isArray(rec.prescriptions) ? rec.prescriptions : []);
+      } catch (err) {
+        showError(err, 'Không tải được chi tiết hồ sơ');
+      }
+    },
+    [showError]
+  );
+
   const loadRecords = useCallback(
-    async (targetPatientId) => {
+    async (targetPatientId, targetAppointmentId) => {
       const pid = (targetPatientId ?? patientIdQuery).trim();
       if (!pid) return;
       setLoadingList(true);
       try {
         const res = await api.listRecords(pid);
-        setRecords(res.data || []);
+        const list = res.data || [];
+        setRecords(list);
+        if (targetAppointmentId) {
+          const existing = list.find((r) => r.appointmentId === targetAppointmentId);
+          if (existing) {
+            await openRecord(existing.id);
+          }
+        }
       } catch (err) {
         showError(err, 'Không tải được danh sách hồ sơ khám');
       } finally {
         setLoadingList(false);
       }
     },
-    [patientIdQuery, showError]
+    [patientIdQuery, openRecord, showError]
   );
 
   useEffect(() => {
+    if (isAuditMode) return;
     if (role === 'PATIENT' && user?.subjectId) {
       loadRecords(user.subjectId);
     } else if (searchParams.get('patientId')) {
-      loadRecords(searchParams.get('patientId'));
+      loadRecords(searchParams.get('patientId'), searchParams.get('appointmentId'));
     }
-  }, [role, user?.subjectId, searchParams, loadRecords]);
-
-  async function openRecord(id) {
-    try {
-      const res = await api.getRecord(id);
-      const rec = res.data;
-      setActiveRecord(rec);
-      setEditSymptoms(rec.symptoms || '');
-      setEditDiagnosis(rec.diagnosis || '');
-      setEditPrescriptions(Array.isArray(rec.prescriptions) ? rec.prescriptions : []);
-      if (role === 'ADMIN') {
-        setLogRecordId(rec.id);
-        await loadAccessLogs(rec.id);
-      }
-    } catch (err) {
-      showError(err, 'Không tải được chi tiết hồ sơ');
-    }
-  }
+  }, [isAuditMode, role, user?.subjectId, searchParams, loadRecords]);
 
   async function handleCreateDraft(e) {
     e.preventDefault();
@@ -189,19 +197,25 @@ export default function RecordsPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hồ sơ khám bệnh & Đơn thuốc</h1>
+          <h1 className="page-title">
+            {isAuditMode
+              ? 'Nhật ký truy cập hồ sơ y tế'
+              : role === 'PATIENT'
+                ? 'Hồ sơ bệnh án của tôi'
+                : 'Hồ sơ bệnh án & Đơn thuốc'}
+          </h1>
           <p className="page-subtitle">
-            {role === 'PATIENT'
-              ? 'Tra cứu lịch sử khám đã chốt và đơn thuốc của bạn'
-              : role === 'DOCTOR'
-                ? 'Tạo bản nháp, kê đơn, chốt hồ sơ và lập bản đính chính (BR07, BR08)'
-                : 'Tra cứu nhật ký truy cập hồ sơ y tế (BR10)'}
+            {isAuditMode
+              ? 'Kiểm toán mọi thao tác tạo, xem, sửa, chốt, đính chính hồ sơ kèm Correlation-ID (BR10)'
+              : role === 'PATIENT'
+                ? 'Tra cứu kết luận chẩn đoán, đơn thuốc và các bản đính chính đã chốt của bạn'
+                : 'Tạo bản nháp từ ca đang khám, kê đơn thuốc, chốt hồ sơ và lập bản đính chính (BR07, BR08)'}
           </p>
         </div>
       </div>
 
       {/* Bác sĩ tạo hồ sơ khám nháp mới */}
-      {role === 'DOCTOR' && (
+      {!isAuditMode && role === 'DOCTOR' && (
         <div className="card">
           <h2 className="card-title">Tạo hồ sơ khám nháp (chỉ khi lịch IN_PROGRESS hoặc COMPLETED)</h2>
           <form onSubmit={handleCreateDraft}>
@@ -231,7 +245,7 @@ export default function RecordsPage() {
       )}
 
       {/* Tra cứu danh sách hồ sơ theo patientId */}
-      {role !== 'ADMIN' && (
+      {!isAuditMode && (
         <div className="card">
           <h2 className="card-title">
             <span>{role === 'PATIENT' ? 'Lịch sử khám bệnh của tôi' : 'Tra cứu hồ sơ theo bệnh nhân'}</span>
@@ -441,7 +455,7 @@ export default function RecordsPage() {
       )}
 
       {/* ADMIN xem nhật ký truy cập hồ sơ (BR10) */}
-      {role === 'ADMIN' && (
+      {isAuditMode && (
         <div className="card">
           <h2 className="card-title">Nhật ký truy cập hồ sơ y tế (BR10 — Access Logs)</h2>
           <form

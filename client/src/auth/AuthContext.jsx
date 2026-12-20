@@ -3,16 +3,24 @@ import { api, clearSession, getSession, setSession, subscribeSession } from '../
 
 const AuthContext = createContext(null);
 
+export const ROLE_LABELS = {
+  PATIENT: 'Bệnh nhân',
+  RECEPTIONIST: 'Lễ tân',
+  DOCTOR: 'Bác sĩ',
+  ADMIN: 'Quản trị viên',
+};
+
 export function defaultRouteForRole(role) {
   switch (role) {
+    case 'PATIENT':
+      return '/book';
+    case 'RECEPTIONIST':
     case 'DOCTOR':
       return '/appointments';
     case 'ADMIN':
-      return '/admin';
-    case 'PATIENT':
-    case 'RECEPTIONIST':
+      return '/admin/catalog';
     default:
-      return '/slots';
+      return '/login';
   }
 }
 
