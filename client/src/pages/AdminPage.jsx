@@ -505,36 +505,37 @@ export default function AdminPage({ section = 'account' }) {
                 </GlassButton>
               </div>
             </form>
-
-            {createdAccounts.length > 0 && (
-              <div className="mt-5">
-                <h4 className="mb-2 text-sm font-bold text-slate-800">Tài khoản vừa tạo trong phiên</h4>
-                <DataTable
-                  rows={createdAccounts}
-                  columns={[
-                    { key: 'email', header: 'Email' },
-                    { key: 'role', header: 'Vai trò', render: (a) => <StatusBadge status={a.role} /> },
-                    { key: 'status', header: 'Trạng thái', render: (a) => <StatusBadge status={a.status} /> },
-                    {
-                      key: 'action',
-                      header: 'Thao tác',
-                      render: (a) => (
-                        <WhiteGlassButton
-                          type="button"
-                          size="sm"
-                          className="text-slate-800"
-                          onClick={() => handleToggleAccountStatus(a.id, a.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE')}
-                        >
-                          {a.status === 'ACTIVE' ? 'Khóa' : 'Mở'}
-                        </WhiteGlassButton>
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-            )}
           </div>
         </div>
+
+        {createdAccounts.length > 0 && (
+          <div className="panel-card mt-4">
+            <h2 className="panel-title">Tài khoản vừa tạo trong phiên</h2>
+            <DataTable
+              rows={createdAccounts}
+              columns={[
+                { key: 'email', header: 'Email' },
+                { key: 'role', header: 'Vai trò', render: (a) => <StatusBadge status={a.role} /> },
+                { key: 'status', header: 'Trạng thái', render: (a) => <StatusBadge status={a.status} /> },
+                { key: 'id', header: 'Mã tài khoản', render: (a) => <span className="mono">{a.id}</span> },
+                {
+                  key: 'action',
+                  header: 'Thao tác',
+                  render: (a) => (
+                    <WhiteGlassButton
+                      type="button"
+                      size="sm"
+                      className="text-slate-800"
+                      onClick={() => handleToggleAccountStatus(a.id, a.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE')}
+                    >
+                      {a.status === 'ACTIVE' ? 'Khóa' : 'Mở'}
+                    </WhiteGlassButton>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
       </div>
     );
   }

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { CheckmarkCircle02Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import { GlassBadge } from '@/components/liquid-glass/glass-badge';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { WhiteGlassButton } from '../components/FrostedControls';
 import { api, formatDateTimeVN } from '../api';
@@ -50,12 +49,7 @@ export default function NotificationsPage() {
           <h1 className="page-title">
             <span>Thông báo của tôi</span>
             {unreadCount > 0 && (
-              <>
-                <GlassBadge className="bg-rose-600 text-white" dotColor="#fecdd3">
-                  Mới
-                </GlassBadge>
-                <StatusBadge status="UNREAD" label={`${unreadCount} chưa đọc`} tone="danger" />
-              </>
+              <StatusBadge status="UNREAD" label={`${unreadCount} chưa đọc`} tone="danger" />
             )}
           </h1>
           <p className="page-subtitle">

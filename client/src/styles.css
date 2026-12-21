@@ -183,10 +183,10 @@
   }
 
   .main-container {
-    max-width: 1160px;
+    max-width: 1240px;
     width: 100%;
     margin: 0 auto;
-    padding: 28px 32px 60px;
+    padding: 28px 28px 60px;
     flex: 1;
   }
 
@@ -366,7 +366,7 @@
 
   .data-table th {
     text-align: left;
-    padding: 11px 14px;
+    padding: 10px 12px;
     background: #f8fafc;
     border-bottom: 1px solid #e2e8f0;
     color: #475569;
@@ -376,7 +376,7 @@
   }
 
   .data-table td {
-    padding: 11px 14px;
+    padding: 10px 12px;
     border-bottom: 1px solid #f1f5f9;
     vertical-align: middle;
   }

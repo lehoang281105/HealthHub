@@ -65,7 +65,7 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={{ pushToast, showSuccess, showPending, showError }}>
       {children}
       <GlassToaster
-        side="top"
+        side="bottom"
         align="end"
         title="Thông báo"
         aria-label="Thông báo hệ thống"

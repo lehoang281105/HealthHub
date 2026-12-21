@@ -190,12 +190,12 @@ export default function AppointmentsPage() {
         },
       ]
       : []),
-    ...(role !== 'PATIENT'
+      ...(role !== 'PATIENT'
       ? [
         {
           key: 'patientId',
           header: 'Bệnh nhân',
-          render: (row) => patientMap[row.patientId] || <span className="mono">{row.patientId}</span>,
+          render: (row) => patientMap[row.patientId] || <span className="mono" title={row.patientId}>…{String(row.patientId).slice(-8)}</span>,
         },
       ]
       : []),
@@ -481,7 +481,12 @@ export default function AppointmentsPage() {
           </div>
 
           <GlassDialogFooter>
-            <GlassDialogClose variant="solid">Đóng</GlassDialogClose>
+            <GlassDialogClose
+              variant="solid"
+              className="!bg-teal-700 !text-white hover:!bg-teal-800"
+            >
+              Đóng
+            </GlassDialogClose>
           </GlassDialogFooter>
         </GlassDialogContent>
       </GlassDialog>
