@@ -31,7 +31,7 @@ export function AuthProvider({ children }) {
     return subscribeSession((next) => setLocalSession(next));
   }, []);
 
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, { deferCommit = false } = {}) => {
     const { data } = await api.login(email, password);
     const next = {
       accessToken: data.accessToken,
@@ -39,6 +39,12 @@ export function AuthProvider({ children }) {
       expiresIn: data.expiresIn,
       account: data.account,
     };
+    if (deferCommit) {
+      return {
+        account: next.account,
+        commit: () => setSession(next),
+      };
+    }
     setSession(next);
     return next.account;
   }, []);

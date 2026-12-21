@@ -1,28 +1,41 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext } from 'react';
+import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast';
 
 const ToastContext = createContext(null);
 
+function buildErrorDescription(message, code, correlationId, retryAfter) {
+  const hasMeta = Boolean(code || correlationId || retryAfter);
+  if (!hasMeta) return message;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span>{message}</span>
+      <div className="flex flex-wrap gap-1.5 font-mono text-[11px] opacity-75">
+        {code && <span className="rounded-md bg-black/8 px-1.5 py-0.5">code: {code}</span>}
+        {retryAfter && <span className="rounded-md bg-black/8 px-1.5 py-0.5">retry-after: {retryAfter}s</span>}
+        {correlationId && <span className="rounded-md bg-black/8 px-1.5 py-0.5">cid: {correlationId.slice(0, 12)}…</span>}
+      </div>
+    </div>
+  );
+}
+
 export function ToastProvider({ children }) {
-  const [toasts, setToasts] = useState([]);
-
-  const removeToast = useCallback((id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
   const pushToast = useCallback(
     ({ type = 'info', title, message, code, correlationId, retryAfter, durationMs = 5500 }) => {
-      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev, { id, type, title, message, code, correlationId, retryAfter }]);
-      if (durationMs > 0) {
-        setTimeout(() => removeToast(id), durationMs);
-      }
-      return id;
+      const description = buildErrorDescription(message, code, correlationId, retryAfter);
+      const opts = {
+        description,
+        duration: durationMs > 0 ? durationMs : Infinity,
+      };
+      if (type === 'success') return toast.success(title || 'Thành công', opts);
+      if (type === 'warn') return toast.warning(title || 'Đang xử lý', opts);
+      if (type === 'error') return toast.error(title || 'Thao tác không thành công', opts);
+      return toast.info(title || 'Thông báo', opts);
     },
-    [removeToast]
+    []
   );
 
   const showSuccess = useCallback(
-    (message, title = 'Thành công') => pushToast({ type: 'success', title, message }),
+    (message, title = 'Thành công') => pushToast({ type: 'success', title, message, durationMs: 4800 }),
     [pushToast]
   );
 
@@ -51,32 +64,14 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={{ pushToast, showSuccess, showPending, showError }}>
       {children}
-      <div className="toast-stack" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast-item toast-${t.type}`}>
-            <div className="toast-head">
-              <span>{t.title}</span>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ padding: '1px 7px' }}
-                onClick={() => removeToast(t.id)}
-                aria-label="Đóng thông báo"
-              >
-                ×
-              </button>
-            </div>
-            <div>{t.message}</div>
-            {(t.code || t.correlationId || t.retryAfter) && (
-              <div className="toast-meta">
-                {t.code && <span>code: {t.code}</span>}
-                {t.retryAfter && <span>retry-after: {t.retryAfter}s</span>}
-                {t.correlationId && <span>cid: {t.correlationId.slice(0, 12)}…</span>}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      <GlassToaster
+        side="bottom"
+        align="end"
+        title="Thông báo"
+        aria-label="Thông báo hệ thống"
+        labels={{ less: 'Thu gọn', clear: 'Xóa hết' }}
+        maxVisible={4}
+      />
     </ToastContext.Provider>
   );
 }

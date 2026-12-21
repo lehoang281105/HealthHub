@@ -1,4 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { CheckmarkCircle02Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { WhiteGlassButton } from '../components/FrostedControls';
 import { api, formatDateTimeVN } from '../api';
 import DataTable from '../components/DataTable';
 import StatusBadge from '../components/StatusBadge';
@@ -43,19 +47,29 @@ export default function NotificationsPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">
-            Thông báo của tôi{' '}
-            {unreadCount > 0 && <StatusBadge status="UNREAD" label={`${unreadCount} chưa đọc`} tone="danger" />}
+            <span>Thông báo của tôi</span>
+            {unreadCount > 0 && (
+              <StatusBadge status="UNREAD" label={`${unreadCount} chưa đọc`} tone="danger" />
+            )}
           </h1>
           <p className="page-subtitle">
             Cập nhật xác nhận lịch, hủy lịch, kết quả đối soát và thông báo bác sĩ nghỉ đột xuất (RabbitMQ)
           </p>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={loadNotifications} disabled={loading}>
+        <WhiteGlassButton
+          type="button"
+          size="md"
+          className="text-slate-800"
+          icon={<HugeiconsIcon icon={RefreshIcon} />}
+          iconPosition="start"
+          onClick={loadNotifications}
+          disabled={loading}
+        >
           Làm mới thông báo
-        </button>
+        </WhiteGlassButton>
       </div>
 
-      <div className="card">
+      <div className="panel-card">
         <DataTable
           loading={loading}
           rows={notifications}
@@ -77,13 +91,17 @@ export default function NotificationsPage() {
                 n.read ? (
                   <StatusBadge status="READ" label="Đã đọc" tone="neutral" />
                 ) : (
-                  <button
+                  <GlassButton
                     type="button"
-                    className="btn btn-primary btn-sm"
+                    size="sm"
+                    material="tinted"
+                    className="bg-teal-700 text-white"
+                    icon={<HugeiconsIcon icon={CheckmarkCircle02Icon} />}
+                    iconPosition="start"
                     onClick={() => handleMarkRead(n.id)}
                   >
                     Đánh dấu đã đọc
-                  </button>
+                  </GlassButton>
                 ),
             },
           ]}

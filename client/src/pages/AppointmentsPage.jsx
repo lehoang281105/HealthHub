@@ -1,5 +1,29 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  Alert02Icon,
+  Calendar03Icon,
+  Cancel01Icon,
+  CheckmarkCircle02Icon,
+  MedicalFileIcon,
+  PlusSignIcon,
+  RefreshIcon,
+  Stethoscope02Icon,
+  ViewIcon,
+} from '@hugeicons/core-free-icons';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import {
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogIcon,
+  GlassDialogTitle,
+} from '@/components/liquid-glass/glass-dialog';
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
+import { WhiteGlassButton } from '../components/FrostedControls';
 import { api, formatDateTimeVN, formatTimeVN } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
@@ -19,7 +43,7 @@ export default function AppointmentsPage() {
 
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
-  const [needsActionOnly, setNeedsActionOnly] = useState(false);
+  const [needsActionTab, setNeedsActionTab] = useState('all');
 
   const [detail, setDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -27,6 +51,8 @@ export default function AppointmentsPage() {
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const needsActionOnly = needsActionTab === 'needsAction';
 
   useEffect(() => {
     api
@@ -36,7 +62,7 @@ export default function AppointmentsPage() {
         for (const d of res.data || []) map[d.id] = d.name;
         setDoctorMap(map);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     if (role === 'RECEPTIONIST' || role === 'ADMIN') {
       api
@@ -48,7 +74,7 @@ export default function AppointmentsPage() {
           }
           setPatientMap(pMap);
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [role]);
 
@@ -79,6 +105,7 @@ export default function AppointmentsPage() {
       const res = await api.getAppointment(id);
       setDetail(res.data);
     } catch (err) {
+      setDetail(null);
       showError(err, 'Không tải được chi tiết lịch hẹn');
     } finally {
       setLoadingDetail(false);
@@ -149,34 +176,34 @@ export default function AppointmentsPage() {
       header: 'Thời gian khám (VN)',
       render: (row) => (
         <div>
-          <div style={{ fontWeight: 600 }}>{formatDateTimeVN(row.startAt)}</div>
-          {row.endAt && <div className="form-hint">đến {formatTimeVN(row.endAt)}</div>}
+          <div className="font-semibold text-slate-900">{formatDateTimeVN(row.startAt)}</div>
+          {row.endAt && <div className="text-xs text-slate-500">đến {formatTimeVN(row.endAt)}</div>}
         </div>
       ),
     },
     ...(role !== 'DOCTOR'
       ? [
-          {
-            key: 'doctorId',
-            header: 'Bác sĩ',
-            render: (row) => doctorMap[row.doctorId] || <span className="mono">{row.doctorId}</span>,
-          },
-        ]
+        {
+          key: 'doctorId',
+          header: 'Bác sĩ',
+          render: (row) => doctorMap[row.doctorId] || <span className="mono">{row.doctorId}</span>,
+        },
+      ]
       : []),
-    ...(role !== 'PATIENT'
+      ...(role !== 'PATIENT'
       ? [
-          {
-            key: 'patientId',
-            header: 'Bệnh nhân',
-            render: (row) => patientMap[row.patientId] || <span className="mono">{row.patientId}</span>,
-          },
-        ]
+        {
+          key: 'patientId',
+          header: 'Bệnh nhân',
+          render: (row) => patientMap[row.patientId] || <span className="mono" title={row.patientId}>…{String(row.patientId).slice(-8)}</span>,
+        },
+      ]
       : []),
     {
       key: 'status',
       header: 'Trạng thái',
       render: (row) => (
-        <div className="btn-row" style={{ gap: 6 }}>
+        <div className="flex flex-wrap items-center gap-1.5">
           <StatusBadge status={row.status} />
           {row.needsAction && <StatusBadge status="NEEDS_ACTION" label="BS nghỉ — Cần xử lý" tone="danger" />}
         </div>
@@ -191,54 +218,71 @@ export default function AppointmentsPage() {
       key: 'actions',
       header: 'Thao tác',
       render: (row) => (
-        <div className="btn-row" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
           {role === 'RECEPTIONIST' && row.status === 'CONFIRMED' && (
-            <button
+            <GlassButton
               type="button"
-              className="btn btn-primary btn-sm"
+              size="sm"
+              material="tinted"
+              className="bg-teal-700 text-white"
+              icon={<HugeiconsIcon icon={CheckmarkCircle02Icon} />}
+              iconPosition="start"
               disabled={submitting}
               onClick={() => runStateAction(row.id, 'Tiếp nhận (CHECKED_IN)', api.checkInAppointment)}
             >
               Tiếp nhận
-            </button>
+            </GlassButton>
           )}
 
           {role === 'DOCTOR' && row.status === 'CHECKED_IN' && (
-            <button
+            <GlassButton
               type="button"
-              className="btn btn-primary btn-sm"
+              size="sm"
+              material="tinted"
+              className="bg-teal-700 text-white"
+              icon={<HugeiconsIcon icon={Stethoscope02Icon} />}
+              iconPosition="start"
               disabled={submitting}
               onClick={() => runStateAction(row.id, 'Bắt đầu khám (IN_PROGRESS)', api.startAppointment)}
             >
               Bắt đầu khám
-            </button>
+            </GlassButton>
           )}
 
           {role === 'DOCTOR' && (row.status === 'IN_PROGRESS' || row.status === 'COMPLETED') && (
-            <button
+            <GlassButton
               type="button"
-              className="btn btn-primary btn-sm"
+              size="sm"
+              material="tinted"
+              className="bg-sky-700 text-white"
+              icon={<HugeiconsIcon icon={MedicalFileIcon} />}
+              iconPosition="start"
               onClick={() => navigate(`/records?appointmentId=${row.id}&patientId=${row.patientId}`)}
             >
               {row.status === 'IN_PROGRESS' ? 'Lập / Mở hồ sơ' : 'Xem hồ sơ'}
-            </button>
+            </GlassButton>
           )}
 
           {role === 'DOCTOR' && row.status === 'IN_PROGRESS' && (
-            <button
+            <WhiteGlassButton
               type="button"
-              className="btn btn-secondary btn-sm"
+              size="sm"
+              className="text-slate-800"
               disabled={submitting}
               onClick={() => runStateAction(row.id, 'Hoàn tất khám (COMPLETED)', api.completeAppointment)}
             >
               Hoàn tất ca
-            </button>
+            </WhiteGlassButton>
           )}
 
           {(role === 'PATIENT' || role === 'RECEPTIONIST') && row.status === 'CONFIRMED' && (
-            <button
+            <GlassButton
               type="button"
-              className="btn btn-danger btn-sm"
+              size="sm"
+              material="tinted"
+              className="bg-rose-600 text-white"
+              icon={<HugeiconsIcon icon={Cancel01Icon} />}
+              iconPosition="start"
               disabled={submitting}
               onClick={() => {
                 setCancelTarget(row);
@@ -246,12 +290,19 @@ export default function AppointmentsPage() {
               }}
             >
               {role === 'RECEPTIONIST' ? 'Hủy hộ' : 'Hủy lịch'}
-            </button>
+            </GlassButton>
           )}
 
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDetail(row.id)}>
+          <WhiteGlassButton
+            type="button"
+            size="sm"
+            className="text-slate-800"
+            icon={<HugeiconsIcon icon={ViewIcon} />}
+            iconPosition="start"
+            onClick={() => openDetail(row.id)}
+          >
             Chi tiết
-          </button>
+          </WhiteGlassButton>
         </div>
       ),
     },
@@ -264,26 +315,45 @@ export default function AppointmentsPage() {
           <h1 className="page-title">{pageTitle}</h1>
           <p className="page-subtitle">{pageSubtitle}</p>
         </div>
-        <div className="btn-row">
+        <div className="flex flex-wrap items-center gap-2.5">
           {(role === 'PATIENT' || role === 'RECEPTIONIST') && (
-            <Link className="btn btn-primary" to="/book">
-              {role === 'RECEPTIONIST' ? '+ Đặt lịch hộ' : '+ Đặt lịch mới'}
-            </Link>
+            <GlassButton
+              asChild
+              size="md"
+              material="tinted"
+              className="bg-teal-700 text-white"
+              icon={<HugeiconsIcon icon={PlusSignIcon} />}
+              iconPosition="start"
+            >
+              <Link to="/book">{role === 'RECEPTIONIST' ? 'Đặt lịch hộ' : 'Đặt lịch mới'}</Link>
+            </GlassButton>
           )}
-          <button type="button" className="btn btn-secondary" onClick={loadAppointments} disabled={loading}>
+          <WhiteGlassButton
+            type="button"
+            size="md"
+            className="text-slate-800"
+            icon={<HugeiconsIcon icon={RefreshIcon} />}
+            iconPosition="start"
+            onClick={loadAppointments}
+            disabled={loading}
+          >
             Làm mới
-          </button>
+          </WhiteGlassButton>
         </div>
       </div>
 
-      <div className="card">
-        <div className="filter-bar">
+      <div className="panel-card">
+        {/* Hàng lọc chuẩn 48 px (lg) đồng bộ với GlassSelect + GlassTabs */}
+        <div className="mb-5 flex flex-wrap items-end gap-3">
           <FormField
             label="Trạng thái"
             name="statusFilter"
             type="select"
+            glass
+            size="lg"
             value={statusFilter}
             onChange={setStatusFilter}
+            className="min-w-[230px] flex-1"
             options={[
               { value: '', label: '-- Tất cả trạng thái --' },
               { value: 'CONFIRMED', label: 'CONFIRMED (Đã xác nhận)' },
@@ -297,26 +367,31 @@ export default function AppointmentsPage() {
               { value: 'NO_SHOW', label: 'NO_SHOW (Vắng mặt)' },
             ]}
           />
-          <FormField label="Ngày khám (VN)" name="dateFilter" type="date" value={dateFilter} onChange={setDateFilter} />
+
+          <FormField
+            label="Ngày khám (VN)"
+            name="dateFilter"
+            type="date"
+            size="lg"
+            value={dateFilter}
+            onChange={setDateFilter}
+            className="min-w-[175px]"
+          />
 
           {role !== 'PATIENT' && (
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 13.5,
-                paddingBottom: 10,
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={needsActionOnly}
-                onChange={(e) => setNeedsActionOnly(e.target.checked)}
+            <div className="flex flex-col gap-1.5">
+              <span className="hh-label">Phân loại xử lý</span>
+              <GlassTabs
+                aria-label="Lọc lịch cần xử lý do bác sĩ nghỉ"
+                size="lg"
+                value={needsActionTab}
+                onValueChange={setNeedsActionTab}
+                options={[
+                  { value: 'all', label: 'Tất cả' },
+                  { value: 'needsAction', label: 'BS nghỉ — Cần xử lý' },
+                ]}
               />
-              <span>Chỉ lịch cần xử lý do bác sĩ nghỉ (needsAction)</span>
-            </label>
+            </div>
           )}
         </div>
 
@@ -329,108 +404,145 @@ export default function AppointmentsPage() {
         />
       </div>
 
-      {/* Modal chi tiết lịch hẹn & lịch sử BR10 */}
-      {(detail || loadingDetail) && (
-        <div className="modal-backdrop" onClick={() => setDetail(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Chi tiết lịch hẹn</h3>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDetail(null)}>
-                Đóng
-              </button>
-            </div>
+      {/* GlassDialog: Chi tiết lịch hẹn & Lịch sử chuyển trạng thái BR10 */}
+      <GlassDialog
+        open={Boolean(detail || loadingDetail)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDetail(null);
+            setLoadingDetail(false);
+          }
+        }}
+      >
+        <GlassDialogContent className="!w-[min(44rem,calc(100%-2rem))] max-h-[86dvh]">
+          <GlassDialogIcon>
+            <HugeiconsIcon icon={Calendar03Icon} />
+          </GlassDialogIcon>
+          <GlassDialogTitle>Chi tiết lịch hẹn</GlassDialogTitle>
+          <GlassDialogDescription>
+            Thông tin ca khám và nhật ký chuyển trạng thái theo quy định BR10.
+          </GlassDialogDescription>
 
+          {/* Vùng cuộn bên trong pane (per dialog.md: min-h-0 overflow-y-auto để không cắt viền kính) */}
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
             {loadingDetail || !detail ? (
-              <div className="empty-state">Đang tải chi tiết...</div>
+              <div className="py-8 text-center text-sm text-slate-500">Đang tải chi tiết...</div>
             ) : (
-              <div>
-                <div className="grid-2" style={{ fontSize: 14, marginBottom: 16 }}>
+              <div className="flex flex-col gap-4">
+                <div className="grid grid-cols-1 gap-3 rounded-2xl border border-black/8 bg-white/75 p-4 text-sm sm:grid-cols-2">
                   <div>
-                    <strong>Mã lịch:</strong> <span className="mono">{detail.id}</span>
+                    <strong className="text-slate-600">Mã lịch:</strong>{' '}
+                    <span className="mono text-slate-900">{detail.id}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <strong className="text-slate-600">Trạng thái:</strong>
+                    <StatusBadge status={detail.status} />
                   </div>
                   <div>
-                    <strong>Trạng thái:</strong> <StatusBadge status={detail.status} />
+                    <strong className="text-slate-600">Bác sĩ:</strong>{' '}
+                    <span className="font-medium text-slate-900">{doctorMap[detail.doctorId] || detail.doctorId}</span>
                   </div>
                   <div>
-                    <strong>Bác sĩ:</strong> {doctorMap[detail.doctorId] || detail.doctorId}
+                    <strong className="text-slate-600">Bệnh nhân:</strong>{' '}
+                    <span className="mono text-slate-900">{patientMap[detail.patientId] || detail.patientId}</span>
                   </div>
                   <div>
-                    <strong>Bệnh nhân:</strong> <span className="mono">{detail.patientId}</span>
+                    <strong className="text-slate-600">Bắt đầu:</strong> {formatDateTimeVN(detail.startAt)}
                   </div>
                   <div>
-                    <strong>Bắt đầu:</strong> {formatDateTimeVN(detail.startAt)}
-                  </div>
-                  <div>
-                    <strong>Cập nhật:</strong> {formatDateTimeVN(detail.updatedAt)}
+                    <strong className="text-slate-600">Cập nhật:</strong> {formatDateTimeVN(detail.updatedAt)}
                   </div>
                 </div>
 
                 {detail.needsAction && (
-                  <div className="banner banner-danger">
+                  <div className="banner banner-danger !mb-0">
                     Lịch hẹn này bị ảnh hưởng bởi lịch nghỉ đột xuất của bác sĩ — cần hủy hoặc sắp xếp lịch khám khác.
                   </div>
                 )}
 
-                <h4 style={{ margin: '14px 0 8px' }}>Lịch sử chuyển trạng thái (BR10)</h4>
-                <DataTable
-                  rows={detail.history || []}
-                  rowKey={(_r, idx) => idx}
-                  emptyText="Chưa có dòng lịch sử nào."
-                  columns={[
-                    { key: 'at', header: 'Thời điểm', render: (h) => formatDateTimeVN(h.at) },
-                    { key: 'transition', header: 'Chuyển trạng thái', render: (h) => `${h.from || '—'} → ${h.to}` },
-                    { key: 'role', header: 'Vai trò', render: (h) => <StatusBadge status={h.role} /> },
-                    { key: 'note', header: 'Ghi chú', render: (h) => h.note || '—' },
-                  ]}
-                />
+                <div>
+                  <h4 className="mb-2 text-sm font-bold text-slate-800">Lịch sử chuyển trạng thái (BR10)</h4>
+                  <div className="rounded-2xl bg-white/85">
+                    <DataTable
+                      rows={detail.history || []}
+                      rowKey={(_r, idx) => idx}
+                      emptyText="Chưa có dòng lịch sử nào."
+                      columns={[
+                        { key: 'at', header: 'Thời điểm', render: (h) => formatDateTimeVN(h.at) },
+                        { key: 'transition', header: 'Chuyển trạng thái', render: (h) => `${h.from || '—'} → ${h.to}` },
+                        { key: 'role', header: 'Vai trò', render: (h) => <StatusBadge status={h.role} /> },
+                        { key: 'note', header: 'Ghi chú', render: (h) => h.note || '—' },
+                      ]}
+                    />
+                  </div>
+                </div>
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      {/* Modal xác nhận hủy lịch */}
-      {cancelTarget && (
-        <div className="modal-backdrop" onClick={() => setCancelTarget(null)}>
-          <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{role === 'RECEPTIONIST' ? 'Lễ tân hủy lịch thay (BR04)' : 'Xác nhận hủy lịch hẹn'}</h3>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCancelTarget(null)}>
-                Đóng
-              </button>
-            </div>
-            <p style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 0 }}>
-              Lịch khám lúc <strong>{formatDateTimeVN(cancelTarget.startAt)}</strong>.
-              {role === 'PATIENT'
-                ? ' Quy định BR04: Bệnh nhân chỉ được tự hủy khi còn ít nhất 2 giờ trước giờ khám.'
-                : ' Quy định BR04: Lễ tân hủy thay bắt buộc nhập lý do.'}
-            </p>
-            <form onSubmit={handleConfirmCancel}>
-              <FormField
-                label="Lý do hủy"
-                name="cancelReason"
-                type="textarea"
-                value={cancelReason}
-                onChange={setCancelReason}
-                required={role === 'RECEPTIONIST'}
-                placeholder={
-                  role === 'RECEPTIONIST'
-                    ? 'Ví dụ: Bác sĩ nghỉ đột xuất / Bệnh nhân báo đổi lịch'
-                    : 'Không bắt buộc đối với bệnh nhân'
-                }
-              />
-              <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setCancelTarget(null)}>
-                  Quay lại
-                </button>
-                <button type="submit" className="btn btn-danger" disabled={submitting}>
-                  {submitting ? 'Đang hủy...' : 'Xác nhận hủy lịch'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          <GlassDialogFooter>
+            <GlassDialogClose
+              variant="solid"
+              className="!bg-teal-700 !text-white hover:!bg-teal-800"
+            >
+              Đóng
+            </GlassDialogClose>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* GlassDialog alert: Xác nhận hủy lịch hẹn (BR04) */}
+      <GlassDialog
+        alert
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open && !submitting) {
+            setCancelTarget(null);
+            setCancelReason('');
+          }
+        }}
+      >
+        <GlassDialogContent className="!w-[min(28rem,calc(100%-2rem))]">
+          <GlassDialogIcon className="text-rose-600">
+            <HugeiconsIcon icon={Alert02Icon} />
+          </GlassDialogIcon>
+          <GlassDialogTitle>
+            {role === 'RECEPTIONIST' ? 'Lễ tân hủy lịch thay (BR04)' : 'Xác nhận hủy lịch hẹn?'}
+          </GlassDialogTitle>
+          <GlassDialogDescription>
+            {cancelTarget && (
+              <>
+                Lịch khám lúc <strong>{formatDateTimeVN(cancelTarget.startAt)}</strong>.{' '}
+                {role === 'PATIENT'
+                  ? 'Quy định BR04: Bệnh nhân chỉ được tự hủy khi còn ít nhất 2 giờ trước giờ khám.'
+                  : 'Quy định BR04: Lễ tân hủy thay bắt buộc nhập lý do.'}
+              </>
+            )}
+          </GlassDialogDescription>
+
+          <form onSubmit={handleConfirmCancel} className="flex flex-col gap-3">
+            <FormField
+              label="Lý do hủy"
+              name="cancelReason"
+              type="textarea"
+              value={cancelReason}
+              onChange={setCancelReason}
+              required={role === 'RECEPTIONIST'}
+              placeholder={
+                role === 'RECEPTIONIST'
+                  ? 'Ví dụ: Bác sĩ nghỉ đột xuất / Bệnh nhân báo đổi lịch'
+                  : 'Không bắt buộc đối với bệnh nhân'
+              }
+            />
+            <GlassDialogFooter>
+              <GlassDialogClose disabled={submitting}>Quay lại</GlassDialogClose>
+              <GlassDialogClose type="submit" variant="destructive" disabled={submitting}>
+                {submitting ? 'Đang hủy...' : 'Xác nhận hủy lịch'}
+              </GlassDialogClose>
+            </GlassDialogFooter>
+          </form>
+        </GlassDialogContent>
+      </GlassDialog>
     </div>
   );
 }

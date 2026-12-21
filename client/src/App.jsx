@@ -1,5 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  Calendar03Icon,
+  CalendarRemove01Icon,
+  Clock01Icon,
+  FileSearchIcon,
+  HealthIcon,
+  Hospital01Icon,
+  Key01Icon,
+  Logout01Icon,
+  MedicalFileIcon,
+  Notification01Icon,
+  PlusSignCircleIcon,
+  Shield01Icon,
+  Stethoscope02Icon,
+  Task01Icon,
+  UserCircleIcon,
+  UserGroupIcon,
+} from '@hugeicons/core-free-icons';
+import { GlassCard } from '@/components/liquid-glass/glass-card';
+import { FROSTED_WHITE_OPTICS, WhiteGlassButton } from './components/FrostedControls';
 import { api } from './api';
 import { AuthProvider, defaultRouteForRole, ROLE_LABELS, useAuth } from './auth/AuthContext';
 import LoginPage from './auth/LoginPage';
@@ -13,36 +34,36 @@ import NotificationsPage from './pages/NotificationsPage';
 import RecordsPage from './pages/RecordsPage';
 import SlotsPage from './pages/SlotsPage';
 
-// Menu bên trái tách biệt rõ theo đúng nhiệm vụ của từng vai trò
+// Menu bên trái tách biệt rõ theo đúng nhiệm vụ của từng vai trò (sử dụng Hugeicons đồng nhất)
 const MENU_BY_ROLE = {
   PATIENT: [
-    { to: '/book', icon: '📅', label: 'Đặt lịch khám' },
-    { to: '/appointments', icon: '📋', label: 'Lịch hẹn của tôi' },
-    { to: '/records', icon: '🩺', label: 'Hồ sơ bệnh án' },
-    { to: '/notifications', icon: '🔔', label: 'Thông báo', badgeKey: 'unreadNotifications' },
-    { to: '/account', icon: '👤', label: 'Tài khoản cá nhân' },
+    { to: '/book', icon: Calendar03Icon, label: 'Đặt lịch khám' },
+    { to: '/appointments', icon: Task01Icon, label: 'Lịch hẹn của tôi' },
+    { to: '/records', icon: Stethoscope02Icon, label: 'Hồ sơ bệnh án' },
+    { to: '/notifications', icon: Notification01Icon, label: 'Thông báo', badgeKey: 'unreadNotifications' },
+    { to: '/account', icon: UserCircleIcon, label: 'Tài khoản cá nhân' },
   ],
   RECEPTIONIST: [
-    { to: '/appointments', icon: '📋', label: 'Tiếp nhận & Lịch hẹn', badgeKey: 'needsActionCount' },
-    { to: '/book', icon: '➕', label: 'Đặt lịch hộ' },
-    { to: '/patients', icon: '👥', label: 'Quản lý bệnh nhân' },
-    { to: '/schedules', icon: '🕒', label: 'Xếp lịch bác sĩ' },
-    { to: '/account', icon: '🔑', label: 'Đổi mật khẩu' },
+    { to: '/appointments', icon: Task01Icon, label: 'Tiếp nhận & Lịch hẹn', badgeKey: 'needsActionCount' },
+    { to: '/book', icon: PlusSignCircleIcon, label: 'Đặt lịch hộ' },
+    { to: '/patients', icon: UserGroupIcon, label: 'Quản lý bệnh nhân' },
+    { to: '/schedules', icon: Clock01Icon, label: 'Xếp lịch bác sĩ' },
+    { to: '/account', icon: Key01Icon, label: 'Đổi mật khẩu' },
   ],
   DOCTOR: [
-    { to: '/appointments', icon: '🩺', label: 'Ca khám của tôi' },
-    { to: '/records', icon: '📄', label: 'Hồ sơ bệnh án' },
-    { to: '/leaves', icon: '🏖️', label: 'Báo nghỉ đột xuất' },
-    { to: '/account', icon: '🔑', label: 'Đổi mật khẩu' },
+    { to: '/appointments', icon: Stethoscope02Icon, label: 'Ca khám của tôi' },
+    { to: '/records', icon: MedicalFileIcon, label: 'Hồ sơ bệnh án' },
+    { to: '/leaves', icon: CalendarRemove01Icon, label: 'Báo nghỉ đột xuất' },
+    { to: '/account', icon: Key01Icon, label: 'Đổi mật khẩu' },
   ],
   ADMIN: [
-    { to: '/admin/catalog', icon: '🏥', label: 'Chuyên khoa & Bác sĩ' },
-    { to: '/admin/accounts', icon: '🛡️', label: 'Tài khoản nhân viên' },
-    { to: '/patients', icon: '👥', label: 'Danh sách bệnh nhân' },
-    { to: '/schedules', icon: '🕒', label: 'Lịch làm việc & Nghỉ' },
-    { to: '/appointments', icon: '📋', label: 'Toàn bộ lịch hẹn' },
-    { to: '/audit', icon: '📜', label: 'Nhật ký truy cập' },
-    { to: '/account', icon: '🔑', label: 'Đổi mật khẩu' },
+    { to: '/admin/catalog', icon: Hospital01Icon, label: 'Chuyên khoa & Bác sĩ' },
+    { to: '/admin/accounts', icon: Shield01Icon, label: 'Tài khoản nhân viên' },
+    { to: '/patients', icon: UserGroupIcon, label: 'Danh sách bệnh nhân' },
+    { to: '/schedules', icon: Clock01Icon, label: 'Lịch làm việc & Nghỉ' },
+    { to: '/appointments', icon: Task01Icon, label: 'Toàn bộ lịch hẹn' },
+    { to: '/audit', icon: FileSearchIcon, label: 'Nhật ký truy cập' },
+    { to: '/account', icon: Key01Icon, label: 'Đổi mật khẩu' },
   ],
 };
 
@@ -67,7 +88,7 @@ function AppLayout() {
           const doc = (res.data || []).find((d) => d.id === user.subjectId);
           if (doc?.name) setDisplayName(doc.name);
         })
-        .catch(() => {});
+        .catch(() => { });
     } else if (role === 'PATIENT') {
       api
         .getMyProfile()
@@ -75,7 +96,7 @@ function AppLayout() {
           if (cancelled) return;
           if (res.data?.fullName) setDisplayName(res.data.fullName);
         })
-        .catch(() => {});
+        .catch(() => { });
     }
 
     return () => {
@@ -128,33 +149,47 @@ function AppLayout() {
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Thanh điều hướng bên trái">
-        <div className="sidebar-top">
-          <div className="brand">
-            <span className="brand-mark">H</span>
-            <span>HealthHub</span>
+        <div className="border-b border-slate-200/80 px-4 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-sky-600 text-white shadow-sm">
+              <HugeiconsIcon icon={HealthIcon} size={20} strokeWidth={2} />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate font-bold text-[17px] leading-tight tracking-tight text-slate-900">
+                HealthHub
+              </div>
+              <div className="truncate text-[11.5px] font-medium text-slate-500">
+                Đặt lịch &amp; Hồ sơ y tế
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="sidebar-user">
-          <span className="sidebar-avatar">{avatarLetter}</span>
-          <div className="sidebar-user-info">
-            <div
-              className="sidebar-role-title"
-              title={titleName}
-              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}
-            >
+        <GlassCard
+          tint={0.95}
+          blur={3.5}
+          optics={{ ...FROSTED_WHITE_OPTICS, shadow: 0.35, shadowSoftness: 0.65, shadowOffset: 0.3 }}
+          className="mx-3 mt-3 mb-2 flex items-center gap-3 rounded-[20px] p-3"
+        >
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-teal-100 text-sm font-bold text-teal-800">
+            {avatarLetter}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] font-bold text-slate-900" title={titleName}>
               {titleName}
             </div>
-            <div style={{ margin: '3px 0' }}>
+            <div className="my-1">
               <StatusBadge status={role} />
             </div>
-            <span className="user-email" title={user?.email}>
+            <span className="block truncate text-[11.5px] text-slate-500" title={user?.email}>
               {user?.email}
             </span>
           </div>
-        </div>
+        </GlassCard>
 
-        <div className="sidebar-section-label">Chức năng</div>
+        <div className="px-5 pt-3 pb-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+          Chức năng
+        </div>
 
         <nav className="sidebar-nav">
           {menuItems.map((item) => {
@@ -165,11 +200,9 @@ function AppLayout() {
                 to={item.to}
                 className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
               >
-                <span className="sidebar-link-main">
-                  <span className="sidebar-icon" aria-hidden="true">
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <HugeiconsIcon icon={item.icon} size={18} strokeWidth={1.8} className="shrink-0" />
+                  <span className="truncate">{item.label}</span>
                 </span>
                 {count > 0 && <span className="sidebar-count">{count}</span>}
               </NavLink>
@@ -177,15 +210,17 @@ function AppLayout() {
           })}
         </nav>
 
-        <div className="sidebar-footer">
-          <button
+        <div className="mt-auto border-t border-slate-200/80 p-3">
+          <WhiteGlassButton
             type="button"
-            className="btn btn-secondary"
-            style={{ width: '100%' }}
+            size="md"
+            icon={<HugeiconsIcon icon={Logout01Icon} />}
+            iconPosition="start"
+            className="w-full text-slate-800"
             onClick={handleLogout}
           >
             Đăng xuất
-          </button>
+          </WhiteGlassButton>
         </div>
       </aside>
 

@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  ArrowRight02Icon,
+  HealthIcon,
+  Location01Icon,
+  LockIcon,
+  Mail01Icon,
+  SmartPhone01Icon,
+  UserIcon,
+} from '@hugeicons/core-free-icons';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
 import FormField from '../components/FormField';
 import { useToast } from '../components/Toast';
 import { defaultRouteForRole, useAuth } from './AuthContext';
@@ -22,10 +33,12 @@ export default function RegisterPage() {
   const [pendingInfo, setPendingInfo] = useState(null);
   const [errBanner, setErrBanner] = useState(null);
 
+  const formRef = useRef(null);
   const update = (key) => (val) => setForm((prev) => ({ ...prev, [key]: val }));
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (formRef.current && !formRef.current.reportValidity()) return;
     setErrBanner(null);
     setPendingInfo(null);
     setLoading(true);
@@ -60,32 +73,43 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-card" style={{ maxWidth: 540 }}>
-        <div className="auth-header">
-          <div className="brand" style={{ justifyContent: 'center' }}>
-            <span className="brand-mark">H</span>
-            <span>HealthHub Clinic</span>
+    <div className="clinical-mesh-bg relative isolate flex min-h-dvh items-center justify-center px-4 py-8">
+      <div className="w-full max-w-[540px] rounded-[24px] border border-white/90 bg-white/96 p-7 shadow-[0_18px_50px_-24px_rgba(15,23,42,0.2)]">
+        <div className="mb-6 text-center">
+          <div className="mb-3 flex items-center justify-center gap-2.5">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm">
+              <HugeiconsIcon icon={HealthIcon} size={20} strokeWidth={2} />
+            </span>
+            <span className="text-[19px] font-extrabold tracking-tight text-teal-700">
+              HealthHub Clinic
+            </span>
           </div>
-          <h1>Đăng ký tài khoản bệnh nhân</h1>
-          <p>Khởi tạo đồng thời tài khoản đăng nhập và hồ sơ hành chính</p>
+          <h1 className="m-0 text-[22px] font-extrabold tracking-tight text-slate-900">
+            Đăng ký tài khoản bệnh nhân
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Khởi tạo đồng thời tài khoản đăng nhập và hồ sơ hành chính
+          </p>
         </div>
 
         {pendingInfo && (
           <div className="banner banner-warn">
             <strong>202 Accepted — Đang hoàn tất hồ sơ (PENDING_PROFILE)</strong>
-            <div style={{ marginTop: 6 }}>
+            <div className="mt-1.5">
               Tài khoản <strong>{pendingInfo.email}</strong> đã được tiếp nhận, nhưng Patient Service chưa phản hồi kịp.
               Hệ thống đang tự động đối soát nền để tạo hồ sơ cho bạn. Vui lòng thử đăng nhập sau vài giây.
             </div>
-            <div style={{ marginTop: 10 }}>
-              <button
+            <div className="mt-3">
+              <GlassButton
                 type="button"
-                className="btn btn-primary btn-sm"
+                size="sm"
+                material="tinted"
+                className="bg-teal-700 text-white"
+                icon={<HugeiconsIcon icon={ArrowRight02Icon} />}
                 onClick={() => navigate('/login', { state: { email: pendingInfo.email } })}
               >
                 Chuyển sang đăng nhập
-              </button>
+              </GlassButton>
             </div>
           </div>
         )}
@@ -95,12 +119,12 @@ export default function RegisterPage() {
             <strong>
               {errBanner.code} (HTTP {errBanner.status})
             </strong>
-            <div style={{ marginTop: 4 }}>{errBanner.message}</div>
+            <div className="mt-1">{errBanner.message}</div>
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
-          <div className="grid-2">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <FormField
               label="Email"
               name="email"
@@ -108,6 +132,8 @@ export default function RegisterPage() {
               value={form.email}
               onChange={update('email')}
               placeholder="nguyenvana@gmail.com"
+              start={<HugeiconsIcon icon={Mail01Icon} />}
+              autoComplete="email"
               required
             />
             <FormField
@@ -116,18 +142,21 @@ export default function RegisterPage() {
               type="password"
               value={form.password}
               onChange={update('password')}
-              placeholder="Tối thiểu 8 ký tự, gồm chữ và số"
+              placeholder="Tối thiểu 8 ký tự, chữ & số"
+              start={<HugeiconsIcon icon={LockIcon} />}
+              autoComplete="new-password"
               required
             />
           </div>
 
-          <div className="grid-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <FormField
               label="Họ và tên"
               name="fullName"
               value={form.fullName}
               onChange={update('fullName')}
               placeholder="Nguyễn Văn An"
+              start={<HugeiconsIcon icon={UserIcon} />}
               required
             />
             <FormField
@@ -137,15 +166,17 @@ export default function RegisterPage() {
               onChange={update('phone')}
               placeholder="0912345678"
               hint="10 chữ số, bắt đầu bằng 0"
+              start={<HugeiconsIcon icon={SmartPhone01Icon} />}
               required
             />
           </div>
 
-          <div className="grid-2">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <FormField
               label="Ngày sinh"
               name="dateOfBirth"
               type="date"
+              size="md"
               value={form.dateOfBirth}
               onChange={update('dateOfBirth')}
             />
@@ -153,6 +184,8 @@ export default function RegisterPage() {
               label="Giới tính"
               name="gender"
               type="select"
+              glass
+              size="md"
               value={form.gender}
               onChange={update('gender')}
               options={[
@@ -170,15 +203,27 @@ export default function RegisterPage() {
             value={form.address}
             onChange={update('address')}
             placeholder="Số nhà, đường, quận/huyện..."
+            start={<HugeiconsIcon icon={Location01Icon} />}
           />
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: 6 }} disabled={loading}>
-            {loading ? 'Đang gửi đăng ký...' : 'Tạo tài khoản'}
-          </button>
+          <div className="mt-1">
+            <GlassButton
+              type="submit"
+              size="lg"
+              material="tinted"
+              className="w-full bg-teal-700 text-white"
+              disabled={loading}
+            >
+              {loading ? 'Đang gửi đăng ký...' : 'Tạo tài khoản'}
+            </GlassButton>
+          </div>
         </form>
 
-        <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13.5, color: 'var(--text-muted)' }}>
-          Đã có tài khoản? <Link to="/login">Quay lại đăng nhập</Link>
+        <div className="mt-5 text-center text-sm text-slate-500">
+          Đã có tài khoản?{' '}
+          <Link to="/login" className="font-semibold text-teal-700 hover:underline">
+            Quay lại đăng nhập
+          </Link>
         </div>
       </div>
     </div>

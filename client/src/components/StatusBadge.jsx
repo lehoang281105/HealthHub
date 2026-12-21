@@ -40,9 +40,22 @@ const STATUS_MAP = {
   DOCTOR_LEAVE: { label: 'Bác sĩ nghỉ đột xuất', tone: 'danger' },
 };
 
+const DOT_TONES = {
+  success: 'bg-emerald-600',
+  warn: 'bg-amber-600',
+  info: 'bg-sky-600',
+  danger: 'bg-rose-600',
+  neutral: 'bg-slate-500',
+};
+
 export default function StatusBadge({ status, label, tone }) {
   const info = STATUS_MAP[status] || { label: status || '—', tone: 'neutral' };
   const finalTone = tone || info.tone;
   const finalLabel = label || info.label;
-  return <span className={`badge badge-${finalTone}`}>{finalLabel}</span>;
+  return (
+    <span className={`status-pill status-pill-${finalTone}`}>
+      <span aria-hidden className={`size-1.5 rounded-full ${DOT_TONES[finalTone] || DOT_TONES.neutral}`} />
+      <span>{finalLabel}</span>
+    </span>
+  );
 }

@@ -1,6 +1,27 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, formatDateTimeVN } from '../api';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  ArrowRight02Icon,
+  Doctor01Icon,
+  Key01Icon,
+  Location01Icon,
+  LockIcon,
+  Mail01Icon,
+  PlusSignIcon,
+  RefreshIcon,
+  Search01Icon,
+  Shield01Icon,
+  SmartPhone01Icon,
+  SquareLock02Icon,
+  SquareUnlock02Icon,
+  UserAdd01Icon,
+  UserIcon,
+} from '@hugeicons/core-free-icons';
+import { GlassActionButton } from '@/components/liquid-glass/glass-action-button';
+import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { WhiteGlassButton } from '../components/FrostedControls';
+import { api } from '../api';
 import { ROLE_LABELS, useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
 import FormField from '../components/FormField';
@@ -18,6 +39,7 @@ export default function AdminPage({ section = 'account' }) {
   const [newSpecName, setNewSpecName] = useState('');
   const [newDocName, setNewDocName] = useState('');
   const [newDocSpecId, setNewDocSpecId] = useState('');
+  const doctorFormRef = useRef(null);
 
   // ===== ADMIN: Cấp & khóa/mở tài khoản nhân viên =====
   const [accForm, setAccForm] = useState({
@@ -31,6 +53,7 @@ export default function AdminPage({ section = 'account' }) {
   const [createdAccounts, setCreatedAccounts] = useState([]);
   const [statusAccId, setStatusAccId] = useState('');
   const [statusAccVal, setStatusAccVal] = useState('LOCKED');
+  const accountFormRef = useRef(null);
 
   // ===== RECEPTIONIST / ADMIN: Quản lý bệnh nhân =====
   const [patientKeyword, setPatientKeyword] = useState('');
@@ -43,6 +66,7 @@ export default function AdminPage({ section = 'account' }) {
     gender: '',
     address: '',
   });
+  const walkInFormRef = useRef(null);
 
   // ===== PATIENT: Hồ sơ cá nhân =====
   const [myProfile, setMyProfile] = useState(null);
@@ -53,10 +77,12 @@ export default function AdminPage({ section = 'account' }) {
     gender: '',
     address: '',
   });
+  const profileFormRef = useRef(null);
 
   // ===== Đổi mật khẩu =====
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const passwordFormRef = useRef(null);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -124,36 +150,42 @@ export default function AdminPage({ section = 'account' }) {
     }
   }
 
-  async function handleCreateDoctor(e) {
-    e.preventDefault();
-    try {
-      await api.createDoctor({ name: newDocName.trim(), specialtyId: newDocSpecId });
-      setNewDocName('');
-      showSuccess('Đã thêm bác sĩ mới.');
-      await loadCatalog();
-    } catch (err) {
-      showError(err, 'Không thêm được bác sĩ');
+  async function runCreateDoctor() {
+    if (doctorFormRef.current && !doctorFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    if (!newDocSpecId) throw new Error('Chưa chọn chuyên khoa.');
+    await api.createDoctor({ name: newDocName.trim(), specialtyId: newDocSpecId });
+    setNewDocName('');
+    showSuccess('Đã thêm bác sĩ mới.');
+    await loadCatalog();
   }
 
-  async function handleCreateAccount(e) {
-    e.preventDefault();
-    try {
-      const payload = {
-        email: accForm.email.trim(),
-        password: accForm.password,
-        role: accForm.role,
-        ...(accForm.fullName.trim() ? { fullName: accForm.fullName.trim() } : {}),
-        ...(accForm.phone.trim() ? { phone: accForm.phone.trim() } : {}),
-        ...(accForm.role === 'DOCTOR' ? { doctorId: accForm.doctorId } : {}),
-      };
-      const res = await api.createAccount(payload);
-      setCreatedAccounts((prev) => [res.data, ...prev]);
-      setAccForm({ email: '', password: '', role: 'RECEPTIONIST', fullName: '', phone: '', doctorId: '' });
-      showSuccess(`Đã cấp tài khoản ${res.data.role} cho ${res.data.email}.`);
-    } catch (err) {
-      showError(err, 'Không tạo được tài khoản nhân viên');
+  async function runCreateAccount() {
+    if (accountFormRef.current && !accountFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    if (accForm.role === 'DOCTOR' && !accForm.doctorId) {
+      const err = new Error('Vui lòng chọn hồ sơ bác sĩ gắn với tài khoản.');
+      showError(err, 'Thiếu thông tin');
+      throw err;
+    }
+    const payload = {
+      email: accForm.email.trim(),
+      password: accForm.password,
+      role: accForm.role,
+      ...(accForm.fullName.trim() ? { fullName: accForm.fullName.trim() } : {}),
+      ...(accForm.phone.trim() ? { phone: accForm.phone.trim() } : {}),
+      ...(accForm.role === 'DOCTOR' ? { doctorId: accForm.doctorId } : {}),
+    };
+    const res = await api.createAccount(payload);
+    setCreatedAccounts((prev) => [res.data, ...prev]);
+    setAccForm({ email: '', password: '', role: 'RECEPTIONIST', fullName: '', phone: '', doctorId: '' });
+    showSuccess(`Đã cấp tài khoản ${res.data.role} cho ${res.data.email}.`);
   }
 
   async function handleToggleAccountStatus(id, nextStatus) {
@@ -166,22 +198,22 @@ export default function AdminPage({ section = 'account' }) {
     }
   }
 
-  async function handleCreateWalkIn(e) {
-    e.preventDefault();
-    try {
-      await api.createPatient({
-        fullName: walkIn.fullName.trim(),
-        phone: walkIn.phone.trim(),
-        ...(walkIn.dateOfBirth ? { dateOfBirth: walkIn.dateOfBirth } : {}),
-        ...(walkIn.gender ? { gender: walkIn.gender } : {}),
-        ...(walkIn.address.trim() ? { address: walkIn.address.trim() } : {}),
-      });
-      setWalkIn({ fullName: '', phone: '', dateOfBirth: '', gender: '', address: '' });
-      showSuccess('Đã tạo hồ sơ cho bệnh nhân vãng lai.');
-      await loadPatients(patientKeyword);
-    } catch (err) {
-      showError(err, 'Không tạo được hồ sơ bệnh nhân');
+  async function runCreateWalkIn() {
+    if (walkInFormRef.current && !walkInFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    await api.createPatient({
+      fullName: walkIn.fullName.trim(),
+      phone: walkIn.phone.trim(),
+      ...(walkIn.dateOfBirth ? { dateOfBirth: walkIn.dateOfBirth } : {}),
+      ...(walkIn.gender ? { gender: walkIn.gender } : {}),
+      ...(walkIn.address.trim() ? { address: walkIn.address.trim() } : {}),
+    });
+    setWalkIn({ fullName: '', phone: '', dateOfBirth: '', gender: '', address: '' });
+    showSuccess('Đã tạo hồ sơ cho bệnh nhân vãng lai.');
+    await loadPatients(patientKeyword);
   }
 
   async function handleTogglePatientStatus(patient) {
@@ -195,34 +227,34 @@ export default function AdminPage({ section = 'account' }) {
     }
   }
 
-  async function handleUpdateMyProfile(e) {
-    e.preventDefault();
-    if (!myProfile) return;
-    try {
-      const res = await api.updatePatient(myProfile.id, {
-        fullName: profileForm.fullName.trim(),
-        phone: profileForm.phone.trim(),
-        dateOfBirth: profileForm.dateOfBirth || '',
-        gender: profileForm.gender || '',
-        address: profileForm.address.trim(),
-      });
-      setMyProfile(res.data);
-      showSuccess('Đã cập nhật hồ sơ hành chính của bạn.');
-    } catch (err) {
-      showError(err, 'Không cập nhật được hồ sơ');
+  async function runUpdateMyProfile() {
+    if (!myProfile) throw new Error('Chưa tải được hồ sơ.');
+    if (profileFormRef.current && !profileFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    const res = await api.updatePatient(myProfile.id, {
+      fullName: profileForm.fullName.trim(),
+      phone: profileForm.phone.trim(),
+      dateOfBirth: profileForm.dateOfBirth || '',
+      gender: profileForm.gender || '',
+      address: profileForm.address.trim(),
+    });
+    setMyProfile(res.data);
+    showSuccess('Đã cập nhật hồ sơ hành chính của bạn.');
   }
 
-  async function handleChangePassword(e) {
-    e.preventDefault();
-    try {
-      await api.changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      showSuccess('Đã đổi mật khẩu thành công.');
-    } catch (err) {
-      showError(err, 'Đổi mật khẩu thất bại');
+  async function runChangePassword() {
+    if (passwordFormRef.current && !passwordFormRef.current.reportValidity()) {
+      const e = new Error('VALIDATION');
+      e.isValidation = true;
+      throw e;
     }
+    await api.changePassword(currentPassword, newPassword);
+    setCurrentPassword('');
+    setNewPassword('');
+    showSuccess('Đã đổi mật khẩu thành công.');
   }
 
   const specNameById = Object.fromEntries(specialties.map((s) => [s.id, s.name]));
@@ -233,29 +265,45 @@ export default function AdminPage({ section = 'account' }) {
       <div>
         <div className="page-header">
           <div>
-            <h1 className="page-title">Chuyên khoa & Bác sĩ</h1>
+            <h1 className="page-title">Chuyên khoa &amp; Bác sĩ</h1>
             <p className="page-subtitle">Quản lý danh mục chuyên khoa và đội ngũ bác sĩ phòng khám</p>
           </div>
-          <button type="button" className="btn btn-secondary" onClick={loadCatalog}>
+          <WhiteGlassButton
+            type="button"
+            size="md"
+            className="text-slate-800"
+            icon={<HugeiconsIcon icon={RefreshIcon} />}
+            iconPosition="start"
+            onClick={loadCatalog}
+          >
             Làm mới
-          </button>
+          </WhiteGlassButton>
         </div>
 
-        <div className="grid-2">
-          <div className="card">
-            <h2 className="card-title">Danh mục chuyên khoa</h2>
-            <form onSubmit={handleCreateSpecialty} className="filter-bar">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="panel-card">
+            <h2 className="panel-title">Danh mục chuyên khoa</h2>
+            <form onSubmit={handleCreateSpecialty} className="mb-4 flex flex-wrap items-end gap-3">
               <FormField
                 label="Tên chuyên khoa"
                 name="newSpecName"
+                size="md"
                 value={newSpecName}
                 onChange={setNewSpecName}
                 placeholder="Nội tổng quát, Nhi khoa..."
+                className="min-w-[200px] flex-1"
                 required
               />
-              <button type="submit" className="btn btn-primary">
+              <GlassButton
+                type="submit"
+                size="md"
+                material="tinted"
+                className="bg-teal-700 text-white"
+                icon={<HugeiconsIcon icon={PlusSignIcon} />}
+                iconPosition="start"
+              >
                 Thêm
-              </button>
+              </GlassButton>
             </form>
             <DataTable
               rows={specialties}
@@ -266,32 +314,51 @@ export default function AdminPage({ section = 'account' }) {
             />
           </div>
 
-          <div className="card">
-            <h2 className="card-title">Đội ngũ bác sĩ</h2>
-            <form onSubmit={handleCreateDoctor}>
+          <div className="panel-card">
+            <h2 className="panel-title">Đội ngũ bác sĩ</h2>
+            <form ref={doctorFormRef} onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-5">
               <FormField
                 label="Họ tên bác sĩ"
                 name="newDocName"
+                size="lg"
                 value={newDocName}
                 onChange={setNewDocName}
                 placeholder="BS. Nguyễn Văn Minh"
+                start={<HugeiconsIcon icon={Doctor01Icon} />}
                 required
               />
               <FormField
                 label="Chuyên khoa"
                 name="newDocSpecId"
                 type="select"
+                glass
                 value={newDocSpecId}
                 onChange={setNewDocSpecId}
                 required
                 options={specialties.map((s) => ({ value: s.id, label: s.name }))}
               />
-              <button type="submit" className="btn btn-primary" disabled={!newDocSpecId}>
-                Thêm bác sĩ
-              </button>
+              <div className="pt-1">
+                <GlassActionButton
+                  size="md"
+                  material="tinted"
+                  className="bg-teal-700 text-white"
+                  icon={<HugeiconsIcon icon={UserAdd01Icon} />}
+                  pendingLabel="Đang thêm"
+                  successLabel="Đã thêm bác sĩ"
+                  errorLabel="Thử lại"
+                  resetAfter={2000}
+                  disabled={!newDocSpecId}
+                  onAction={runCreateDoctor}
+                  onActionError={(err) => {
+                    if (!err?.isValidation) showError(err, 'Không thêm được bác sĩ');
+                  }}
+                >
+                  Thêm bác sĩ
+                </GlassActionButton>
+              </div>
             </form>
 
-            <div style={{ marginTop: 16 }}>
+            <div className="mt-5">
               <DataTable
                 rows={doctors}
                 columns={[
@@ -318,16 +385,17 @@ export default function AdminPage({ section = 'account' }) {
           </div>
         </div>
 
-        <div className="grid-2">
-          <div className="card">
-            <h2 className="card-title">Cấp tài khoản nhân viên mới</h2>
-            <form onSubmit={handleCreateAccount}>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="panel-card">
+            <h2 className="panel-title">Cấp tài khoản nhân viên mới</h2>
+            <form ref={accountFormRef} onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-4">
               <FormField
                 label="Email đăng nhập"
                 name="accEmail"
                 type="email"
                 value={accForm.email}
                 onChange={(v) => setAccForm((p) => ({ ...p, email: v }))}
+                start={<HugeiconsIcon icon={Mail01Icon} />}
                 required
               />
               <FormField
@@ -337,12 +405,14 @@ export default function AdminPage({ section = 'account' }) {
                 value={accForm.password}
                 onChange={(v) => setAccForm((p) => ({ ...p, password: v }))}
                 hint="Tối thiểu 8 ký tự, gồm chữ cái và chữ số"
+                start={<HugeiconsIcon icon={LockIcon} />}
                 required
               />
               <FormField
                 label="Vai trò"
                 name="accRole"
                 type="select"
+                glass
                 value={accForm.role}
                 onChange={(v) => setAccForm((p) => ({ ...p, role: v }))}
                 options={[
@@ -370,20 +440,37 @@ export default function AdminPage({ section = 'account' }) {
                 name="accName"
                 value={accForm.fullName}
                 onChange={(v) => setAccForm((p) => ({ ...p, fullName: v }))}
+                start={<HugeiconsIcon icon={UserIcon} />}
               />
-              <button type="submit" className="btn btn-primary">
-                Cấp tài khoản
-              </button>
+              <div className="pt-1">
+                <GlassActionButton
+                  size="md"
+                  material="tinted"
+                  className="bg-teal-700 text-white"
+                  icon={<HugeiconsIcon icon={Shield01Icon} />}
+                  pendingLabel="Đang cấp tài khoản"
+                  successLabel="Đã cấp xong"
+                  errorLabel="Thử lại"
+                  resetAfter={2000}
+                  onAction={runCreateAccount}
+                  onActionError={(err) => {
+                    if (!err?.isValidation) showError(err, 'Không tạo được tài khoản nhân viên');
+                  }}
+                >
+                  Cấp tài khoản
+                </GlassActionButton>
+              </div>
             </form>
           </div>
 
-          <div className="card">
-            <h2 className="card-title">Khóa / Mở khóa tài khoản</h2>
+          <div className="panel-card">
+            <h2 className="panel-title">Khóa / Mở khóa tài khoản</h2>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleToggleAccountStatus(statusAccId.trim(), statusAccVal);
               }}
+              className="flex flex-col gap-3.5"
             >
               <FormField
                 label="Mã tài khoản (accountId)"
@@ -397,6 +484,7 @@ export default function AdminPage({ section = 'account' }) {
                 label="Trạng thái mới"
                 name="statusAccVal"
                 type="select"
+                glass
                 value={statusAccVal}
                 onChange={setStatusAccVal}
                 options={[
@@ -404,39 +492,50 @@ export default function AdminPage({ section = 'account' }) {
                   { value: 'ACTIVE', label: 'ACTIVE (Mở khóa)' },
                 ]}
               />
-              <button type="submit" className="btn btn-warn">
-                Cập nhật trạng thái
-              </button>
-            </form>
-
-            {createdAccounts.length > 0 && (
-              <div style={{ marginTop: 18 }}>
-                <h4 style={{ margin: '0 0 8px' }}>Tài khoản vừa tạo trong phiên</h4>
-                <DataTable
-                  rows={createdAccounts}
-                  columns={[
-                    { key: 'email', header: 'Email' },
-                    { key: 'role', header: 'Vai trò', render: (a) => <StatusBadge status={a.role} /> },
-                    { key: 'status', header: 'Trạng thái', render: (a) => <StatusBadge status={a.status} /> },
-                    {
-                      key: 'action',
-                      header: 'Thao tác',
-                      render: (a) => (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleToggleAccountStatus(a.id, a.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE')}
-                        >
-                          {a.status === 'ACTIVE' ? 'Khóa' : 'Mở'}
-                        </button>
-                      ),
-                    },
-                  ]}
-                />
+              <div>
+                <GlassButton
+                  type="submit"
+                  size="md"
+                  material="tinted"
+                  className="bg-amber-600 text-white"
+                  icon={<HugeiconsIcon icon={statusAccVal === 'LOCKED' ? SquareLock02Icon : SquareUnlock02Icon} />}
+                  iconPosition="start"
+                >
+                  Cập nhật trạng thái
+                </GlassButton>
               </div>
-            )}
+            </form>
           </div>
         </div>
+
+        {createdAccounts.length > 0 && (
+          <div className="panel-card mt-4">
+            <h2 className="panel-title">Tài khoản vừa tạo trong phiên</h2>
+            <DataTable
+              rows={createdAccounts}
+              columns={[
+                { key: 'email', header: 'Email' },
+                { key: 'role', header: 'Vai trò', render: (a) => <StatusBadge status={a.role} /> },
+                { key: 'status', header: 'Trạng thái', render: (a) => <StatusBadge status={a.status} /> },
+                { key: 'id', header: 'Mã tài khoản', render: (a) => <span className="mono">{a.id}</span> },
+                {
+                  key: 'action',
+                  header: 'Thao tác',
+                  render: (a) => (
+                    <WhiteGlassButton
+                      type="button"
+                      size="sm"
+                      className="text-slate-800"
+                      onClick={() => handleToggleAccountStatus(a.id, a.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE')}
+                    >
+                      {a.status === 'ACTIVE' ? 'Khóa' : 'Mở'}
+                    </WhiteGlassButton>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
       </div>
     );
   }
@@ -454,21 +553,29 @@ export default function AdminPage({ section = 'account' }) {
                 : 'Tra cứu danh sách bệnh nhân và khóa/mở quyền đặt lịch (BR01)'}
             </p>
           </div>
-          <button type="button" className="btn btn-secondary" onClick={() => loadPatients(patientKeyword)}>
+          <WhiteGlassButton
+            type="button"
+            size="md"
+            className="text-slate-800"
+            icon={<HugeiconsIcon icon={RefreshIcon} />}
+            iconPosition="start"
+            onClick={() => loadPatients(patientKeyword)}
+          >
             Làm mới
-          </button>
+          </WhiteGlassButton>
         </div>
 
         {role === 'RECEPTIONIST' && (
-          <div className="card">
-            <h2 className="card-title">Tiếp nhận bệnh nhân vãng lai mới (chưa có tài khoản)</h2>
-            <form onSubmit={handleCreateWalkIn}>
-              <div className="grid-3">
+          <div className="panel-card">
+            <h2 className="panel-title">Tiếp nhận bệnh nhân vãng lai mới (chưa có tài khoản)</h2>
+            <form ref={walkInFormRef} onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-3.5">
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
                 <FormField
                   label="Họ và tên"
                   name="wiName"
                   value={walkIn.fullName}
                   onChange={(v) => setWalkIn((p) => ({ ...p, fullName: v }))}
+                  start={<HugeiconsIcon icon={UserIcon} />}
                   required
                 />
                 <FormField
@@ -477,6 +584,7 @@ export default function AdminPage({ section = 'account' }) {
                   value={walkIn.phone}
                   onChange={(v) => setWalkIn((p) => ({ ...p, phone: v }))}
                   placeholder="0912345678"
+                  start={<HugeiconsIcon icon={SmartPhone01Icon} />}
                   required
                 />
                 <FormField
@@ -487,11 +595,13 @@ export default function AdminPage({ section = 'account' }) {
                   onChange={(v) => setWalkIn((p) => ({ ...p, dateOfBirth: v }))}
                 />
               </div>
-              <div className="grid-2">
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                 <FormField
                   label="Giới tính"
                   name="wiGender"
                   type="select"
+                  glass
+                  size="md"
                   value={walkIn.gender}
                   onChange={(v) => setWalkIn((p) => ({ ...p, gender: v }))}
                   options={[
@@ -504,21 +614,38 @@ export default function AdminPage({ section = 'account' }) {
                 <FormField
                   label="Địa chỉ"
                   name="wiAddr"
+                  size="md"
                   value={walkIn.address}
                   onChange={(v) => setWalkIn((p) => ({ ...p, address: v }))}
+                  start={<HugeiconsIcon icon={Location01Icon} />}
                 />
               </div>
-              <button type="submit" className="btn btn-primary">
-                Tạo hồ sơ bệnh nhân
-              </button>
+              <div className="pt-1">
+                <GlassActionButton
+                  size="md"
+                  material="tinted"
+                  className="bg-teal-700 text-white"
+                  icon={<HugeiconsIcon icon={UserAdd01Icon} />}
+                  pendingLabel="Đang tạo hồ sơ"
+                  successLabel="Đã tạo hồ sơ"
+                  errorLabel="Thử lại"
+                  resetAfter={2000}
+                  onAction={runCreateWalkIn}
+                  onActionError={(err) => {
+                    if (!err?.isValidation) showError(err, 'Không tạo được hồ sơ bệnh nhân');
+                  }}
+                >
+                  Tạo hồ sơ bệnh nhân
+                </GlassActionButton>
+              </div>
             </form>
           </div>
         )}
 
-        <div className="card">
-          <h2 className="card-title">Danh sách bệnh nhân</h2>
+        <div className="panel-card">
+          <h2 className="panel-title">Danh sách bệnh nhân</h2>
           <form
-            className="filter-bar"
+            className="mb-4 flex flex-wrap items-end gap-3"
             onSubmit={(e) => {
               e.preventDefault();
               loadPatients(patientKeyword);
@@ -527,13 +654,24 @@ export default function AdminPage({ section = 'account' }) {
             <FormField
               label="Tìm theo tên hoặc SĐT"
               name="patientKeyword"
+              size="md"
               value={patientKeyword}
               onChange={setPatientKeyword}
               placeholder="Nhập tên hoặc số điện thoại..."
+              start={<HugeiconsIcon icon={Search01Icon} />}
+              className="min-w-[240px] flex-1"
             />
-            <button type="submit" className="btn btn-primary" disabled={loadingPatients}>
+            <GlassButton
+              type="submit"
+              size="md"
+              material="tinted"
+              className="bg-teal-700 text-white"
+              icon={<HugeiconsIcon icon={Search01Icon} />}
+              iconPosition="start"
+              disabled={loadingPatients}
+            >
               Tìm kiếm
-            </button>
+            </GlassButton>
           </form>
 
           <DataTable
@@ -547,42 +685,49 @@ export default function AdminPage({ section = 'account' }) {
               { key: 'id', header: 'Mã bệnh nhân', render: (p) => <span className="mono">{p.id}</span> },
               ...(role === 'RECEPTIONIST'
                 ? [
-                    {
-                      key: 'book',
-                      header: 'Thao tác',
-                      render: (p) => (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          disabled={p.status !== 'ACTIVE'}
-                          onClick={() =>
-                            navigate(
-                              `/book?patientId=${encodeURIComponent(p.id)}&patientName=${encodeURIComponent(p.fullName)}&patientPhone=${encodeURIComponent(p.phone || '')}`
-                            )
-                          }
-                        >
-                          Đặt lịch hộ →
-                        </button>
-                      ),
-                    },
-                  ]
+                  {
+                    key: 'book',
+                    header: 'Thao tác',
+                    render: (p) => (
+                      <GlassButton
+                        type="button"
+                        size="sm"
+                        material="tinted"
+                        className="bg-teal-700 text-white"
+                        icon={<HugeiconsIcon icon={ArrowRight02Icon} />}
+                        disabled={p.status !== 'ACTIVE'}
+                        onClick={() =>
+                          navigate(
+                            `/book?patientId=${encodeURIComponent(p.id)}&patientName=${encodeURIComponent(p.fullName)}&patientPhone=${encodeURIComponent(p.phone || '')}`
+                          )
+                        }
+                      >
+                        Đặt lịch hộ
+                      </GlassButton>
+                    ),
+                  },
+                ]
                 : []),
               ...(role === 'ADMIN'
                 ? [
-                    {
-                      key: 'actions',
-                      header: 'Thao tác',
-                      render: (p) => (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${p.status === 'ACTIVE' ? 'btn-danger' : 'btn-primary'}`}
-                          onClick={() => handleTogglePatientStatus(p)}
-                        >
-                          {p.status === 'ACTIVE' ? 'Khóa (BR01)' : 'Mở khóa'}
-                        </button>
-                      ),
-                    },
-                  ]
+                  {
+                    key: 'actions',
+                    header: 'Thao tác',
+                    render: (p) => (
+                      <GlassButton
+                        type="button"
+                        size="sm"
+                        material="tinted"
+                        className={p.status === 'ACTIVE' ? 'bg-rose-600 text-white' : 'bg-teal-700 text-white'}
+                        icon={<HugeiconsIcon icon={p.status === 'ACTIVE' ? SquareLock02Icon : SquareUnlock02Icon} />}
+                        iconPosition="start"
+                        onClick={() => handleTogglePatientStatus(p)}
+                      >
+                        {p.status === 'ACTIVE' ? 'Khóa (BR01)' : 'Mở khóa'}
+                      </GlassButton>
+                    ),
+                  },
+                ]
                 : []),
             ]}
           />
@@ -603,19 +748,20 @@ export default function AdminPage({ section = 'account' }) {
         </div>
       </div>
 
-      <div className={role === 'PATIENT' ? 'grid-2' : undefined}>
+      <div className={role === 'PATIENT' ? 'grid grid-cols-1 gap-4 lg:grid-cols-2' : undefined}>
         {role === 'PATIENT' && (
-          <div className="card">
-            <h2 className="card-title">Hồ sơ hành chính của tôi</h2>
+          <div className="panel-card">
+            <h2 className="panel-title">Hồ sơ hành chính của tôi</h2>
             {!myProfile ? (
-              <div className="empty-state">Đang tải hồ sơ...</div>
+              <div className="py-8 text-center text-sm text-slate-500">Đang tải hồ sơ...</div>
             ) : (
-              <form onSubmit={handleUpdateMyProfile}>
+              <form ref={profileFormRef} onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-4">
                 <FormField
                   label="Họ và tên"
                   name="myName"
                   value={profileForm.fullName}
                   onChange={(v) => setProfileForm((p) => ({ ...p, fullName: v }))}
+                  start={<HugeiconsIcon icon={UserIcon} />}
                   required
                 />
                 <FormField
@@ -623,13 +769,15 @@ export default function AdminPage({ section = 'account' }) {
                   name="myPhone"
                   value={profileForm.phone}
                   onChange={(v) => setProfileForm((p) => ({ ...p, phone: v }))}
+                  start={<HugeiconsIcon icon={SmartPhone01Icon} />}
                   required
                 />
-                <div className="grid-2">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <FormField
                     label="Ngày sinh"
                     name="myDob"
                     type="date"
+                    size="md"
                     value={profileForm.dateOfBirth}
                     onChange={(v) => setProfileForm((p) => ({ ...p, dateOfBirth: v }))}
                   />
@@ -637,6 +785,8 @@ export default function AdminPage({ section = 'account' }) {
                     label="Giới tính"
                     name="myGender"
                     type="select"
+                    glass
+                    size="md"
                     value={profileForm.gender}
                     onChange={(v) => setProfileForm((p) => ({ ...p, gender: v }))}
                     options={[
@@ -652,24 +802,51 @@ export default function AdminPage({ section = 'account' }) {
                   name="myAddr"
                   value={profileForm.address}
                   onChange={(v) => setProfileForm((p) => ({ ...p, address: v }))}
+                  start={<HugeiconsIcon icon={Location01Icon} />}
                 />
-                <button type="submit" className="btn btn-primary">
-                  Lưu thông tin
-                </button>
+                <div className="pt-1">
+                  <GlassActionButton
+                    size="md"
+                    material="tinted"
+                    className="bg-teal-700 text-white"
+                    pendingLabel="Đang lưu"
+                    successLabel="Đã cập nhật"
+                    errorLabel="Thử lại"
+                    resetAfter={2000}
+                    onAction={runUpdateMyProfile}
+                    onActionError={(err) => {
+                      if (!err?.isValidation) showError(err, 'Không cập nhật được hồ sơ');
+                    }}
+                  >
+                    Lưu thông tin
+                  </GlassActionButton>
+                </div>
               </form>
             )}
           </div>
         )}
 
-        <div className="card" style={role !== 'PATIENT' ? { maxWidth: 480 } : undefined}>
-          <h2 className="card-title">Đổi mật khẩu đăng nhập</h2>
-          <form onSubmit={handleChangePassword}>
+        <div className={`panel-card ${role !== 'PATIENT' ? 'max-w-lg' : ''}`}>
+          <h2 className="panel-title">Đổi mật khẩu đăng nhập</h2>
+          <form
+            ref={passwordFormRef}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (role === 'PATIENT') {
+                runChangePassword().catch((err) => {
+                  if (!err?.isValidation) showError(err, 'Đổi mật khẩu thất bại');
+                });
+              }
+            }}
+            className="flex flex-col gap-3.5"
+          >
             <FormField
               label="Mật khẩu hiện tại"
               name="currentPassword"
               type="password"
               value={currentPassword}
               onChange={setCurrentPassword}
+              start={<HugeiconsIcon icon={LockIcon} />}
               required
             />
             <FormField
@@ -679,11 +856,41 @@ export default function AdminPage({ section = 'account' }) {
               value={newPassword}
               onChange={setNewPassword}
               hint="Tối thiểu 8 ký tự, gồm ít nhất một chữ cái và một chữ số"
+              start={<HugeiconsIcon icon={Key01Icon} />}
               required
             />
-            <button type="submit" className="btn btn-primary">
-              Cập nhật mật khẩu
-            </button>
+            <div className="pt-1">
+              {role === 'PATIENT' ? (
+                /* Giữ đúng quy tắc tối đa 1 GlassActionButton / màn hình: PATIENT đã có GlassActionButton ở card hồ sơ */
+                <GlassButton
+                  type="submit"
+                  size="md"
+                  material="tinted"
+                  className="bg-teal-700 text-white"
+                  icon={<HugeiconsIcon icon={Key01Icon} />}
+                  iconPosition="start"
+                >
+                  Cập nhật mật khẩu
+                </GlassButton>
+              ) : (
+                <GlassActionButton
+                  size="md"
+                  material="tinted"
+                  className="bg-teal-700 text-white"
+                  icon={<HugeiconsIcon icon={Key01Icon} />}
+                  pendingLabel="Đang cập nhật"
+                  successLabel="Đã đổi mật khẩu"
+                  errorLabel="Thử lại"
+                  resetAfter={2200}
+                  onAction={runChangePassword}
+                  onActionError={(err) => {
+                    if (!err?.isValidation) showError(err, 'Đổi mật khẩu thất bại');
+                  }}
+                >
+                  Cập nhật mật khẩu
+                </GlassActionButton>
+              )}
+            </div>
           </form>
         </div>
       </div>
